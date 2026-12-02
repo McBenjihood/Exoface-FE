@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useRouter } from "vue-router";
-import { sendResetCode, setNewPassword } from "../api";
+import { sendResetCode, setNewPassword, login } from "../api";
+import {saveSession} from "../auth.ts";
 import PasswordInput from "./PasswordInput.vue";
 
 const router = useRouter();

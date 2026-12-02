@@ -430,7 +430,5 @@ h1 {
   .modul-body {
     grid-template-columns: 1fr;
   }
-
-
 }
 </style>
