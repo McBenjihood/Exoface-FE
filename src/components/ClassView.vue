@@ -14,6 +14,8 @@ const props = defineProps<{
 }>();
 
 const router = useRouter();
+const confirmDialog = ref<HTMLDialogElement | null>(null);
+
 
 const MAX_PER_STUDENT = 5;
 const DISK_MAX = 500;
@@ -239,6 +241,36 @@ async function vmAction(vm: ApiVm, action: "start" | "stop" | "reset") {
 function goBack() {
   router.push("/overview");
 }
+function openModal() {
+  confirmDialog.value?.showModal();
+}
+
+function closeModal() {
+  confirmDialog.value?.close();
+}
+
+async function deleteClass()
+{
+openModal()
+  try{
+  const token = localStorage.getItem("token");
+
+  const response = await fetch("http://localhost:3000/api/class/deleteclasses", {
+    method: "DELETE",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${token}`
+    },
+    body: JSON.stringify({ classname: props.klassenTitle }),
+  });
+  router.push('/overview');
+
+} catch (e)
+{
+  console.error(e);
+}
+
+}
 </script>
 
 <template>
@@ -256,9 +288,25 @@ function goBack() {
           <path d="M15 18l-6-6 6-6" />
         </svg>
       </button>
-      <span class="class-code">{{ moduleName }} / {{ className }}</span>
-      <span class="module-text" v-if="currentModule">
-        {{ currentModule.description }}
+      <span class="klasse-code">{{ modulName }} / {{ klassenTitle }}</span>
+      <button class="delete-btn" @click="openModal()">
+        Klasse löschen
+      </button>
+      <dialog ref="confirmDialog" class="confirm-dialog">
+        <p>Klasse „{{ props.klassenTitle }}“ wirklich löschen?</p>
+        <div class="actions">
+          <button type="button" @click="deleteClass()">
+            Löschen
+          </button>
+          <button type="button" @click="closeModal">
+            Abbrechen
+          </button>
+        </div>
+      </dialog>
+      <div>
+      </div>
+      <span class="modul-text" v-if="currentModul">
+        {{ currentModul.description }}
       </span>
     </div>
 
