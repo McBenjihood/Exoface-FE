@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useRouter } from "vue-router";
-import { sendResetCode, setNewPassword, login } from "../api";
+import {sendResetCode, setNewPassword, decodeToken, type User} from "../api";
 import {saveSession} from "../auth.ts";
 import PasswordInput from "./PasswordInput.vue";
 
@@ -43,8 +43,14 @@ async function handleSetPassword() {
     return;
   }
   try {
-    await setNewPassword(email.value, otp.value, passwort.value);
-    const { user, token } = await login(email.value, passwort.value);
+    const token = await setNewPassword(email.value, otp.value, passwort.value);
+
+    const payload = decodeToken(token);
+    const user: User = {
+      userId: Number(payload.sub),
+      role: payload.role,
+      email: payload.email ?? email.value,
+    };
     saveSession(user, token);
     router.push("/overview");
   } catch (e) {
