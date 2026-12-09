@@ -44,7 +44,9 @@ async function handleSetPassword() {
   }
   try {
     await setNewPassword(email.value, otp.value, passwort.value);
-    router.push("/login");
+    const { user, token } = await login(email.value, passwort.value);
+    saveSession(user, token);
+    router.push("/overview");
   } catch (e) {
     error.value = (e as Error).message;
   }
