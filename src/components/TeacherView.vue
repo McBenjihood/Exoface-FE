@@ -1,133 +1,100 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
-
+import { getModules, getClasses, addModule, type ApiModule } from "../api";
 
 const router = useRouter();
-const activeModul = ref<any>(null);
-const modules = ref<any[]>([]);
-const classes = ref<any[]>([]);
-async function fetchModules() {
+
+interface ClassTile {
+  title: string;
+  status: string;
+  active: boolean;
+}
+
+interface ModuleWithClasses {
+  moduleId: number;
+  name: string;
+  description: string;
+  classes: ClassTile[];
+}
+
+const modules = ref<ModuleWithClasses[]>([]);
+const classNames = ref<string[]>([]);
+const loading = ref(false);
+const loadError = ref("");
+
+const moduleDialog = ref<HTMLDialogElement | null>(null);
+const classDialog = ref<HTMLDialogElement | null>(null);
+const activeModule = ref<ModuleWithClasses | null>(null);
+const newModuleName = ref("");
+const selectedClasses = ref<string[]>([]);
+const saveError = ref("");
+
+async function load() {
+  loading.value = true;
+  loadError.value = "";
+
   try {
-    const token = localStorage.getItem("token");
+    const [moduleList, classList] = await Promise.all([getModules(), getClasses()]);
 
-    const response = await fetch("http://localhost:3000/api/module/showmodules", {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`
-      }
-    });
-    const result = await response.json();
+    classNames.value = classList.map((c) => c.name);
 
-    if (response.ok) {
-      modules.value = result.data.map((m: any) => ({
-        moduleID: m.moduleId,
-        name: m.shortcut,
-        description: m.description,
-        klassen: classes.value.map((c: any) => ({
-          classID: c.classID,
-          title: c.classname,
-          status: "",
-          active: false
-        }))
-      }));
-    }
-    console.log(result);
-  } catch (e) {
-    console.error(e);
+    modules.value = moduleList.map((m: ApiModule) => ({
+      moduleId: m.moduleId,
+      name: m.shortcut,
+      description: m.description,
+      classes: classNames.value.map((name) => ({
+        title: name,
+        status: "",
+        active: false,
+      })),
+    }));
+  } catch (error) {
+    loadError.value = (error as Error).message;
+  } finally {
+    loading.value = false;
   }
 }
 
+onMounted(load);
 
-async function fetchClasses() {
+function openModuleDialog() {
+  newModuleName.value = "";
+  saveError.value = "";
+  moduleDialog.value?.showModal();
+}
+
+function closeModuleDialog() {
+  moduleDialog.value?.close();
+}
+
+async function saveModule() {
+  const shortcut = newModuleName.value.trim();
+  if (shortcut === "") return;
+
+  saveError.value = "";
+
   try {
-    const token = localStorage.getItem("token");
-
-    const response = await fetch("http://localhost:3000/api/class/showclasses", {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`
-      }
-    });
-    const result = await response.json();
-
-    if (response.ok) {
-      classes.value = result.data.map((c: any, i: number) => ({
-        classID: i + 1,
-        classname: c.name
-      }));
-    }
-
-
-    console.log(result);
-  } catch (e) {
-    console.error(e);
+    await addModule(shortcut);
+    closeModuleDialog();
+    await load();
+  } catch (error) {
+    saveError.value = (error as Error).message;
   }
 }
 
-onMounted(async () => {
-  await fetchClasses();
-  await fetchModules();
-});
-
-
-const modulDialog = ref<HTMLDialogElement | null>(null);
-const klassenDialog = ref<HTMLDialogElement | null>(null);
-const newModulName = ref("");
-const selectedClassIDs = ref<number[]>([]);
-
-function openModal() {
-  newModulName.value = "";
-  modulDialog.value?.showModal();
+function openClassDialog(modul: ModuleWithClasses) {
+  activeModule.value = modul;
+  selectedClasses.value = modul.classes.map((c) => c.title);
+  classDialog.value?.showModal();
 }
 
-function closeModal() {
-  modulDialog.value?.close();
+function closeClassDialog() {
+  classDialog.value?.close();
 }
 
-
-function openClassSelectModal(modul: any) {
-  activeModul.value = modul;
-  selectedClassIDs.value = modul.klassen ? modul.klassen.map((k: any) => k.classID) : [];
-
-  klassenDialog.value?.showModal();
-}
-
-function closeClassSelectModal() {
-  klassenDialog.value?.close();
-}
-async function addModul() {
-  const token = localStorage.getItem("token");
-
-  try {
-    const response = await fetch("http://localhost:3000/api/module/addmodule", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        shortcut: newModulName.value,
-        description: ""
-      })
-    });
-
-    if (response.ok) {
-      closeModal();
-      await fetchModules();
-    }
-  } catch (e) {
-    console.error(e);
-  }
-}
-
-function saveClassSelection() {
-
-
-
-  closeClassSelectModal();
+function saveClassAssignment() {
+  closeClassDialog();
 }
 
 function goToCsvImport() {
@@ -138,43 +105,37 @@ function goToCsvImport() {
 <template>
   <main class="page">
     <div class="top">
-      <h1>
-
-      </h1>
-      <button @click="goToCsvImport" class="btn">CSV importieren</button>
+      <h1>Meine Klassen</h1>
+      <button class="btn" @click="goToCsvImport">CSV importieren</button>
     </div>
 
-    <section
-        v-for="modul in modules"
-        :key="modul.moduleID"
-        class="modul"
-    >
-      <div class="modul-head">
-        <span class="modul-code">{{ modul.name }}</span>
-        <span class="modul-text">{{ modul.description }}</span>
-        <button
-            @click="openClassSelectModal(modul)"
-            class="btn btn-blau modul-button"
-        >
+    <p v-if="loadError" class="error">{{ loadError }}</p>
+    <p v-else-if="loading" class="empty">Lade Module …</p>
+
+    <section v-for="modul in modules" :key="modul.moduleId" class="module">
+      <div class="module-head">
+        <span class="module-code">{{ modul.name }}</span>
+        <span class="module-text">{{ modul.description }}</span>
+        <button class="btn btn-primary module-button" @click="openClassDialog(modul)">
           Klassen zuordnen
         </button>
       </div>
 
-      <div class="modul-body">
+      <div class="module-body">
         <router-link
-            v-for="klasse in modul.klassen"
-            :key="klasse.classID"
+            v-for="klasse in modul.classes"
+            :key="klasse.title"
             :to="`/class/${modul.name}/${klasse.title}`"
-            class="klasse"
+            class="class-tile"
         >
           <div>
-            <div class="klasse-name">{{ klasse.title }}</div>
-            <div class="klasse-status" :class="{ aktiv: klasse.active }">
+            <div class="class-name">{{ klasse.title }}</div>
+            <div class="class-status" :class="{ active: klasse.active }">
               {{ klasse.status }}
             </div>
           </div>
           <svg
-              class="pfeil"
+              class="arrow"
               width="18"
               height="18"
               viewBox="0 0 24 24"
@@ -186,43 +147,42 @@ function goToCsvImport() {
           </svg>
         </router-link>
 
-        <p v-if="modul.klassen.length === 0" class="leer">
+        <p v-if="modul.classes.length === 0" class="empty">
           Diesem Modul ist noch keine Klasse zugeordnet.
         </p>
       </div>
     </section>
 
-    <button @click="openModal" class="neues-modul">
+    <button class="new-module" @click="openModuleDialog">
       + Neues Modul erstellen
     </button>
 
-    <dialog ref="klassenDialog" class="dialog">
-      <h3>Klassen für {{ activeModul?.name }} auswählen</h3>
+    <dialog ref="classDialog" class="dialog">
+      <h3>Klassen für {{ activeModule?.name }} auswählen</h3>
 
-      <label v-for="c in classes" :key="c.classID" class="checkbox">
-        <input type="checkbox" :value="c.classID" v-model="selectedClassIDs" />
-        {{ c.classname }}
+      <label v-for="name in classNames" :key="name" class="checkbox">
+        <input type="checkbox" :value="name" v-model="selectedClasses" />
+        Klasse {{ name }}
       </label>
 
       <div class="dialog-buttons">
-        <button @click="closeClassSelectModal" class="btn">Abbrechen</button>
-        <button @click="saveClassSelection" class="btn btn-blau">
-          Speichern
-        </button>
+        <button class="btn" @click="closeClassDialog">Abbrechen</button>
+        <button class="btn btn-primary" @click="saveClassAssignment">Speichern</button>
       </div>
     </dialog>
 
-    <dialog ref="modulDialog" class="dialog">
+    <dialog ref="moduleDialog" class="dialog">
       <h3>Neues Modul erstellen</h3>
       <input
-          v-model="newModulName"
+          v-model="newModuleName"
           type="text"
           placeholder="M123..."
-          @keyup.enter="addModul"
+          @keyup.enter="saveModule"
       />
+      <p v-if="saveError" class="error">{{ saveError }}</p>
       <div class="dialog-buttons">
-        <button @click="closeModal" class="btn">Abbrechen</button>
-        <button @click="addModul" class="btn btn-blau">Erstellen</button>
+        <button class="btn" @click="closeModuleDialog">Abbrechen</button>
+        <button class="btn btn-primary" @click="saveModule">Erstellen</button>
       </div>
     </dialog>
   </main>
@@ -266,31 +226,31 @@ h1 {
   background-color: var(--primary);
 }
 
-.btn-blau {
+.btn-primary {
   color: var(--on-primary);
   background-color: var(--primary);
   border-color: var(--primary);
 }
 
-.btn-blau:hover {
+.btn-primary:hover {
   background-color: var(--primary-hover);
 }
 
-.modul {
+.module {
   margin-bottom: 12px;
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
 
-.modul-head {
+.module-head {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
 }
 
-.modul-code {
+.module-code {
   padding: 3px 10px;
   font-weight: 600;
   background-color: var(--surface-2);
@@ -298,15 +258,15 @@ h1 {
   border-radius: 6px;
 }
 
-.modul-text {
+.module-text {
   color: var(--text-muted);
 }
 
-.modul-button {
+.module-button {
   margin-left: auto;
 }
 
-.modul-body {
+.module-body {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 12px;
@@ -314,50 +274,56 @@ h1 {
   border-top: 1px solid var(--border);
 }
 
-.klasse {
+.class-tile {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 12px;
+  padding: 12px 14px;
   color: inherit;
   text-decoration: none;
   border: 1px solid var(--border);
   border-radius: 6px;
 }
 
-.klasse:hover {
+.class-tile:hover {
   border-color: var(--primary);
 }
 
-.klasse:hover .pfeil {
+.class-tile:hover .arrow {
   color: var(--primary);
 }
 
-.klasse-name {
+.class-name {
   font-weight: 600;
 }
 
-.klasse-status {
+.class-status {
   margin-top: 2px;
   font-size: 13px;
   color: var(--text-muted);
 }
 
-.klasse-status.aktiv {
+.class-status.active {
   color: var(--success);
 }
 
-.pfeil {
+.arrow {
   color: var(--text-muted);
 }
 
-.leer {
+.empty {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--text-muted);
 }
 
-.neues-modul {
+.error {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.new-module {
   width: 100%;
   padding: 12px;
   font-family: inherit;
@@ -369,7 +335,7 @@ h1 {
   cursor: pointer;
 }
 
-.neues-modul:hover {
+.new-module:hover {
   color: var(--primary);
   border-color: var(--primary);
 }
@@ -423,14 +389,12 @@ h1 {
 }
 
 @media (max-width: 600px) {
-  .modul-text {
+  .module-text {
     display: none;
   }
 
-  .modul-body {
+  .module-body {
     grid-template-columns: 1fr;
   }
-
-
 }
 </style>

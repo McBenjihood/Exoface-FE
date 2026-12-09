@@ -1,106 +1,80 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { computed } from "vue";
 import { getUser } from "../auth";
 import { vms } from "../mockData";
-import { laufendeVms } from "../vmValues";
+import { countRunningVms } from "../vmValues";
 import VmCard from "./VmCard.vue";
 
 const user = getUser();
 
-const dbData = ref({
-  modules: [
-    {
-      moduleID: 1,
-      abbreviation: "M111",
-      description: "Netzwerke und Serverinfrastruktur",
-    },
-    {
-      moduleID: 2,
-      abbreviation: "M183",
-      description: "Applikationssicherheit implementieren",
-    },
-    { moduleID: 3, abbreviation: "M306", description: "IT-Projekte abwickeln" },
-  ],
-  class: [
-    { classID: 1, name: "D24a" },
-    { classID: 2, name: "D24b" },
-  ],
-  ClassModule: [
-    { moduleID: 1, classID: 1 },
-    { moduleID: 1, classID: 2 },
-    { moduleID: 2, classID: 1 },
-    { moduleID: 3, classID: 1 },
-  ],
-  Students: [
-    {
-      studentID: 104,
-      name: "Jan Huppertz",
-      email: "jan.huppertz@sluz.ch",
-      enabled: true,
-      classID: 1,
-    },
-  ],
-});
+const modules = [
+  { moduleId: 1, abbreviation: "M111", description: "Netzwerke und Serverinfrastruktur" },
+  { moduleId: 2, abbreviation: "M183", description: "Applikationssicherheit implementieren" },
+  { moduleId: 3, abbreviation: "M306", description: "IT-Projekte abwickeln" },
+];
+
+const classModules = [
+  { moduleId: 1, classId: 1 },
+  { moduleId: 1, classId: 2 },
+  { moduleId: 2, classId: 1 },
+  { moduleId: 3, classId: 1 },
+];
+
+const students = [
+  { studentId: 104, name: "Jan Huppertz", email: "jan.huppertz@sluz.ch", classId: 1 },
+];
 
 const currentStudent = computed(() =>
-    dbData.value.Students.find((s) => s.email === user?.email),
+    students.find((s) => s.email === user?.email),
 );
 
-const displayModules = computed(() => {
-  if (!currentStudent.value) return [];
+const myModules = computed(() => {
+  const student = currentStudent.value;
+  if (!student) return [];
 
-  const classModuleIDs = dbData.value.ClassModule.filter(
-      (cm) => cm.classID === currentStudent.value?.classID,
-  ).map((cm) => cm.moduleID);
+  const myModuleIds = classModules
+      .filter((cm) => cm.classId === student.classId)
+      .map((cm) => cm.moduleId);
 
-  return dbData.value.modules
-      .filter((m) => classModuleIDs.includes(m.moduleID))
-      .map((m) => {
-        const moduleVms = vms.filter(
-            (v) =>
-                v.moduleID === m.moduleID &&
-                v.studentID === currentStudent.value?.studentID,
-        );
-
-        return {
-          moduleID: m.moduleID,
-          name: m.abbreviation,
-          description: m.description,
-          moduleVms,
-        };
-      });
+  return modules
+      .filter((m) => myModuleIds.includes(m.moduleId))
+      .map((m) => ({
+        ...m,
+        vms: vms.filter((v) => v.moduleID === m.moduleId && v.studentID === student.studentId),
+      }));
 });
 
-const meineVms = computed(() =>
-    vms.filter((v) => v.studentID === currentStudent.value?.studentID),
+const myVms = computed(() =>
+    vms.filter((v) => v.studentID === currentStudent.value?.studentId),
 );
+
+function vmCountText(count: number, running: number) {
+  if (count === 0) return "keine VM";
+  return `${running} von ${count} laufen`;
+}
 </script>
 
 <template>
   <main class="page">
     <h1>Meine Module</h1>
-    <p class="untertitel">
-      {{ laufendeVms(meineVms) }} von {{ meineVms.length }} VMs laufen gerade.
+    <p class="subtitle">
+      {{ laufendeVms(myVms) }} von {{ myVms.length }} VMs laufen gerade.
     </p>
 
     <details
-        v-for="(modul, index) in displayModules"
-        :key="modul.moduleID"
-        class="modul"
+        v-for="(modul, index) in myModules"
+        :key="modul.moduleId"
+        class="module"
         :open="index === 0"
     >
-      <summary class="modul-head">
-        <span class="modul-code">{{ modul.name }}</span>
-        <span class="modul-text">{{ modul.description }}</span>
-        <span class="zaehler">
-          <template v-if="modul.moduleVms.length === 0">keine VM</template>
-          <template v-else>
-            {{ laufendeVms(modul.moduleVms) }} von
-            {{ modul.moduleVms.length }} laufen
-          </template>
+      <summary class="module-head">
+        <span class="module-code">{{ modul.abbreviation }}</span>
+        <span class="module-text">{{ modul.description }}</span>
+        <span class="counter">
+          {{ vmCountText(modul.vms.length, laufendeVms(modul.vms)) }}
         </span>
         <svg
-            class="pfeil"
+            class="arrow"
             width="18"
             height="18"
             viewBox="0 0 24 24"
@@ -112,16 +86,16 @@ const meineVms = computed(() =>
         </svg>
       </summary>
 
-      <div class="modul-body">
-        <VmCard v-for="vm in modul.moduleVms" :key="vm.vmID" :vm="vm" />
+      <div class="module-body">
+        <VmCard v-for="vm in modul.vms" :key="vm.vmID" :vm="vm" />
 
-        <p v-if="modul.moduleVms.length === 0" class="leer">
+        <p v-if="modul.vms.length === 0" class="empty">
           Die Lehrperson hat für dieses Modul noch keine VM erstellt.
         </p>
       </div>
     </details>
 
-    <p v-if="displayModules.length === 0" class="leer">
+    <p v-if="myModules.length === 0" class="empty">
       Du bist noch in keinem Modul eingetragen.
     </p>
   </main>
@@ -140,19 +114,19 @@ h1 {
   font-weight: 600;
 }
 
-.untertitel {
+.subtitle {
   margin: 6px 0 24px;
   color: var(--text-muted);
 }
 
-.modul {
+.module {
   margin-bottom: 12px;
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
 
-.modul-head {
+.module-head {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -162,11 +136,11 @@ h1 {
   list-style: none;
 }
 
-.modul-head::-webkit-details-marker {
+.module-head::-webkit-details-marker {
   display: none;
 }
 
-.modul-code {
+.module-code {
   padding: 3px 10px;
   font-weight: 600;
   background-color: var(--surface-2);
@@ -174,25 +148,25 @@ h1 {
   border-radius: 6px;
 }
 
-.modul-text {
+.module-text {
   color: var(--text-muted);
 }
 
-.zaehler {
+.counter {
   margin-left: auto;
   font-size: 13px;
   color: var(--text-muted);
 }
 
-.pfeil {
+.arrow {
   color: var(--text-muted);
 }
 
-.modul[open] .pfeil {
+.module[open] .arrow {
   transform: rotate(180deg);
 }
 
-.modul-body {
+.module-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -200,36 +174,14 @@ h1 {
   border-top: 1px solid var(--border);
 }
 
-.leer {
+.empty {
   margin: 0;
   color: var(--text-muted);
 }
 
 @media (max-width: 600px) {
-  .modul-text {
+  .module-text {
     display: none;
-  }
-}
-
-.modul {
-  interpolate-size: allow-keywords;
-}
-
-.modul::details-content {
-  block-size: 0;
-  overflow: hidden;
-  transition:
-      block-size 0.3s ease,
-      content-visibility 0.3s allow-discrete;
-}
-
-.modul[open]::details-content {
-  block-size: auto;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .modul::details-content {
-    transition: none;
   }
 }
 </style>

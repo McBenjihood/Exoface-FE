@@ -22,7 +22,7 @@ const routes = [
     meta: { open: true },
   },
   {
-    path: "/class/:modulName/:klassenTitle",
+    path: "/class/:moduleName/:className",
     name: "classview",
     component: () => import("./components/ClassView.vue"),
     props: true,

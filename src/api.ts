@@ -1,4 +1,4 @@
-import { authHeader } from "./auth";
+import { authHeader, getToken } from "./auth";
 
 export type Role = "teacher" | "student" | "admin";
 
@@ -16,7 +16,6 @@ interface JwtPayload {
     iss: string;
 }
 
-
 function base64UrlDecode(input: string): string {
     const b64 = input.replace(/-/g, "+").replace(/_/g, "/");
     const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), "=");
@@ -25,38 +24,51 @@ function base64UrlDecode(input: string): string {
 }
 
 export function decodeToken(token: string): JwtPayload {
-    const teil = token.split(".")[1];
-    if (!teil) throw new Error("Ungültiger Token");
-    return JSON.parse(base64UrlDecode(teil)) as JwtPayload;
+    const part = token.split(".")[1];
+    if (!part) throw new Error("Ungültiger Token");
+    return JSON.parse(base64UrlDecode(part)) as JwtPayload;
 }
 
-async function post(pfad: string, body: unknown) {
-    const res = await fetch(`/api${pfad}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+async function request(path: string, init: RequestInit = {}) {
+    const res = await fetch(`/api${path}`, {
+        ...init,
+        headers: {
+            "Content-Type": "application/json",
+            ...authHeader(),
+            ...(init.headers ?? {}),
+        },
     });
 
-    const daten = await res.json().catch(() => ({}));
+    const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
-        throw new Error(daten.error ?? daten.message ?? "Da ist etwas schiefgelaufen");
+        if (res.status === 401 && getToken()) {
+            throw new Error("Deine Sitzung ist abgelaufen. Bitte melde dich neu an.");
+        }
+        if (res.status === 403) {
+            throw new Error("Dafür fehlen dir die Berechtigungen.");
+        }
+        throw new Error(data.error ?? data.message ?? `Fehler ${res.status}`);
     }
-    return daten;
+
+    return data;
 }
 
 //auth
 
 export async function login(
     email: string,
-    passwort: string,
+    password: string,
 ): Promise<{ user: User; token: string }> {
-    const daten = await post("/auth/login", {
-        email: email.trim().toLowerCase(),
-        password: passwort,
+    const data = await request("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+            email: email.trim().toLowerCase(),
+            password: password,
+        }),
     });
 
-    const token: string = daten.token;
+    const token: string = data.token;
     const payload = decodeToken(token);
 
     const user: User = {
@@ -69,43 +81,24 @@ export async function login(
 }
 
 export async function sendResetCode(email: string) {
-    await post("/auth/init-register", { email: email.trim().toLowerCase() });
+    await request("/auth/init-register", {
+        method: "POST",
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+    });
 }
 
-export async function setNewPassword(email: string, otp: string, passwort: string) {
-    await post("/auth/verify-register", {
-        email: email.trim().toLowerCase(),
-        otp,
-        password: passwort,
+export async function setNewPassword(email: string, otp: string, password: string) {
+    await request("/auth/verify-register", {
+        method: "POST",
+        body: JSON.stringify({
+            email: email.trim().toLowerCase(),
+            otp,
+            password: password,
+        }),
     });
 }
 
 //vms
-
-async function authFetch(pfad: string, init: RequestInit = {}) {
-    const res = await fetch(`/api${pfad}`, {
-        ...init,
-        headers: {
-            "Content-Type": "application/json",
-            ...authHeader(),
-            ...(init.headers ?? {}),
-        },
-    });
-
-    if (res.status === 401) {
-        throw new Error("Deine Sitzung ist abgelaufen. Bitte melde dich neu an.");
-    }
-    if (res.status === 403) {
-        throw new Error("Dafür fehlen dir die Berechtigungen.");
-    }
-
-    const daten = await res.json().catch(() => ({}));
-
-    if (!res.ok) {
-        throw new Error(daten.error ?? daten.message ?? `Fehler ${res.status}`);
-    }
-    return daten;
-}
 
 export interface ApiInstanceType {
     id: string;
@@ -129,38 +122,10 @@ export interface CreatedVm {
     userId: number;
 }
 
-export async function getInstanceTypes(): Promise<ApiInstanceType[]> {
-    const daten = await authFetch("/exoscale/types");
-    return daten.instanceTypes ?? [];
-}
-
-export async function getTemplates(): Promise<ApiTemplate[]> {
-    const daten = await authFetch("/exoscale/templates");
-    return daten.templates ?? [];
-}
-
-export async function createVm(params: {
-    targetUserId: number;
+export interface ApiVm {
+    uuid: string;
     name: string;
-    templateId: string;
-    instanceTypeId: string;
-    diskSize?: number;
-}): Promise<CreatedVm> {
-    const daten = await authFetch("/exoscale/create", {
-        method: "POST",
-        body: JSON.stringify(params),
-    });
-    return daten.vm as CreatedVm;
-}
-
-export function bytesZuGb(bytes: number): number {
-    return Math.round(bytes / 1024 ** 3);
-}
-
-export function typLabel(t: ApiInstanceType): string {
-    const gb = t.memory / 1024 ** 3;
-    const ram = gb < 1 ? `${Math.round(gb * 1024)} MB` : `${gb} GB`;
-    return `${t.family} ${t.size} · ${ram} RAM · ${t.cpus} ${t.cpus === 1 ? "Core" : "Cores"}`;
+    userId: number;
 }
 
 export interface ApiStudent {
@@ -171,18 +136,90 @@ export interface ApiStudent {
     registriert: boolean;
 }
 
-export async function getStudents(klasse: string): Promise<ApiStudent[]> {
-    const daten = await authFetch(`/class/${encodeURIComponent(klasse)}/students`);
-    return daten.data ?? [];
+export async function getInstanceTypes(): Promise<ApiInstanceType[]> {
+    const data = await request("/exoscale/types");
+    return data.instanceTypes ?? [];
 }
 
-export interface ApiVm {
-    uuid: string;
-    name: string;
-    userId: number;
+export async function getTemplates(): Promise<ApiTemplate[]> {
+    const data = await request("/exoscale/templates");
+    return data.templates ?? [];
 }
 
 export async function getVmList(): Promise<ApiVm[]> {
-    const daten = await authFetch("/exoscale/vms");
-    return daten.vms ?? [];
+    const data = await request("/exoscale/vms");
+    return data.vms ?? [];
+}
+
+export async function getStudents(className: string): Promise<ApiStudent[]> {
+    const data = await request(`/class/${encodeURIComponent(className)}/students`);
+    return data.data ?? [];
+}
+
+export async function createVm(params: {
+    targetUserId: number;
+    name: string;
+    templateId: string;
+    instanceTypeId: string;
+    diskSize?: number;
+}): Promise<CreatedVm> {
+    const data = await request("/exoscale/create", {
+        method: "POST",
+        body: JSON.stringify(params),
+    });
+    return data.vm as CreatedVm;
+}
+
+export async function startVm(uuid: string) {
+    await request(`/exoscale/${uuid}/start`, { method: "PUT" });
+}
+
+export async function stopVm(uuid: string) {
+    await request(`/exoscale/${uuid}/stop`, { method: "PUT" });
+}
+
+export async function resetVm(uuid: string) {
+    await request("/exoscale/reset", {
+        method: "POST",
+        body: JSON.stringify({ id: uuid }),
+    });
+}
+
+export function bytesToGb(bytes: number): number {
+    return Math.round(bytes / 1024 ** 3);
+}
+
+export function typeLabel(t: ApiInstanceType): string {
+    const gb = t.memory / 1024 ** 3;
+    const ram = gb < 1 ? `${Math.round(gb * 1024)} MB` : `${gb} GB`;
+    return `${t.family} ${t.size} · ${t.cpus} ${t.cpus === 1 ? "Core" : "Cores"} · ${ram} RAM`;
+}
+
+//modules and classes
+
+export interface ApiModule {
+    moduleId: number;
+    shortcut: string;
+    description: string;
+}
+
+export interface ApiClass {
+    name: string;
+}
+
+export async function getModules(): Promise<ApiModule[]> {
+    const data = await request("/module/showmodules");
+    return data.data ?? [];
+}
+
+export async function getClasses(): Promise<ApiClass[]> {
+    const data = await request("/class/showclasses");
+    return data.data ?? [];
+}
+
+export async function addModule(shortcut: string, description = "") {
+    await request("/module/addmodule", {
+        method: "POST",
+        body: JSON.stringify({ shortcut, description }),
+    });
 }

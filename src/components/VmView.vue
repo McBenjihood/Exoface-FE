@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { getUser } from "../auth";
 import { vms } from "../mockData";
-import { vmWerte } from "../vmValues";
+import { vmValues } from "../vmValues";
 
 const props = defineProps<{
   vmID: string;
@@ -20,13 +20,13 @@ const modules = [
 
 const vm = computed(() => vms.find((v) => v.vmID === Number(props.vmID)));
 
-const werte = computed(() => (vm.value ? vmWerte(vm.value) : []));
+const values = computed(() => (vm.value ? vmValues(vm.value) : []));
 
-const modul = computed(() =>
+const currentModule = computed(() =>
     modules.find((m) => m.moduleID === vm.value?.moduleID),
 );
 
-const konsole = computed(() => {
+const consoleLines = computed(() => {
   if (!vm.value) return [];
 
   if (vm.value.status === "active") {
@@ -50,16 +50,16 @@ const konsole = computed(() => {
   ];
 });
 
-function handleStartStop() {
+function startStopVm() {
   if (!vm.value) return;
   vm.value.status = vm.value.status === "active" ? "inactive" : "active";
 }
 
-function handleReset() {
+function resetVm() {
   console.log("Reset:", vm.value?.name);
 }
 
-function handleDelete() {
+function deleteVm() {
   const index = vms.findIndex((v) => v.vmID === Number(props.vmID));
   if (index !== -1) {
     vms.splice(index, 1);
@@ -92,28 +92,28 @@ function handleDelete() {
 
         <div class="buttons">
           <button>SSH Manager</button>
-          <button @click="handleReset">Zurücksetzen</button>
+          <button @click="resetVm">Zurücksetzen</button>
           <button
               v-if="user?.role === 'teacher'"
-              class="loeschen"
-              @click="handleDelete"
+              class="delete"
+              @click="deleteVm"
           >
             Löschen
           </button>
-          <button class="haupt" @click="handleStartStop">
+          <button class="primary" @click="startStopVm">
             {{ vm.status === "active" ? "Stoppen" : "Starten" }}
           </button>
         </div>
       </template>
     </div>
 
-    <p v-if="!vm" class="leer">VM nicht gefunden.</p>
+    <p v-if="!vm" class="empty">VM nicht gefunden.</p>
 
     <template v-else>
-      <div class="werte">
-        <div v-for="wert in werte" :key="wert.name" class="wert">
-          <div class="wert-name">{{ wert.name }}</div>
-          <div class="wert-zahl">{{ wert.text }}</div>
+      <div class="values">
+        <div v-for="value in values" :key="value.name" class="value">
+          <div class="value-label">{{ value.name }}</div>
+          <div class="value-number">{{ value.text }}</div>
         </div>
       </div>
 
@@ -122,15 +122,16 @@ function handleDelete() {
           <span>Konsole</span>
           <span>{{ vm.ip }}</span>
         </div>
-        <pre class="console-text">{{ konsole.join("\n") }}<span class="cursor">_</span></pre>
+        <pre class="console-text">{{ consoleLines.join("\n") }}<span class="cursor">_</span></pre>
       </div>
 
       <table class="details">
+        <tbody>
         <tr>
           <th>Modul</th>
           <td>
-            <template v-if="modul">
-              {{ modul.abbreviation }} · {{ modul.description }}
+            <template v-if="currentModule">
+              {{ currentModule.abbreviation }} · {{ currentModule.description }}
             </template>
           </td>
         </tr>
@@ -150,6 +151,7 @@ function handleDelete() {
           <th>Gehört zu</th>
           <td>{{ vm.studentName }}</td>
         </tr>
+        </tbody>
       </table>
     </template>
   </main>
@@ -201,7 +203,7 @@ function handleDelete() {
 }
 
 .status.inactive {
-  color: var(--danger);
+  color: var(--text-muted);
 }
 
 .buttons {
@@ -227,28 +229,28 @@ function handleDelete() {
   background-color: var(--surface-2);
 }
 
-.buttons .haupt {
+.buttons .primary {
   color: var(--on-primary);
   background-color: var(--primary);
   border-color: var(--primary);
 }
 
-.buttons .haupt:hover {
+.buttons .primary:hover {
   background-color: var(--primary-hover);
 }
 
-.buttons .loeschen:hover {
+.buttons .delete:hover {
   color: var(--danger);
   border-color: var(--danger);
 }
 
-.werte {
+.values {
   display: flex;
   gap: 12px;
   margin-bottom: 16px;
 }
 
-.wert {
+.value {
   flex: 1;
   padding: 14px 16px;
   background-color: var(--surface);
@@ -256,20 +258,15 @@ function handleDelete() {
   border-radius: 8px;
 }
 
-.wert-name {
+.value-label {
   font-size: 13px;
   color: var(--text-muted);
 }
 
-.wert-zahl {
+.value-number {
   margin-top: 4px;
   font-size: 18px;
   font-weight: 600;
-}
-
-.balken span {
-  display: block;
-  height: 100%;
 }
 
 .console {
@@ -305,10 +302,10 @@ function handleDelete() {
 }
 
 .cursor {
-  animation: blinken 1s steps(1) infinite;
+  animation: blink 1s steps(1) infinite;
 }
 
-@keyframes blinken {
+@keyframes blink {
   50% {
     opacity: 0;
   }
@@ -341,7 +338,7 @@ function handleDelete() {
   color: var(--text-muted);
 }
 
-.leer {
+.empty {
   color: var(--text-muted);
 }
 
@@ -356,7 +353,7 @@ function handleDelete() {
     padding: 0 6px;
   }
 
-  .werte {
+  .values {
     flex-direction: column;
   }
 

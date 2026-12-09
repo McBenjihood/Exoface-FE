@@ -4,32 +4,32 @@ import Icon from "./Icon.vue";
 
 defineOptions({ inheritAttrs: false });
 
-const passwort = defineModel<string>({ required: true });
-const sichtbar = ref(false);
+const password = defineModel<string>({ required: true });
+const visible = ref(false);
 </script>
 
 <template>
-  <div class="feld">
+  <div class="field">
     <input
-        v-model="passwort"
-        :type="sichtbar ? 'text' : 'password'"
+        v-model="password"
+        :type="visible ? 'text' : 'password'"
         v-bind="$attrs"
     />
     <button
-        class="auge"
+        class="eye"
         type="button"
-        :title="sichtbar ? 'Passwort verbergen' : 'Passwort anzeigen'"
-        :aria-label="sichtbar ? 'Passwort verbergen' : 'Passwort anzeigen'"
-        :aria-pressed="sichtbar"
-        @click="sichtbar = !sichtbar"
+        :title="visible ? 'Passwort verbergen' : 'Passwort anzeigen'"
+        :aria-label="visible ? 'Passwort verbergen' : 'Passwort anzeigen'"
+        :aria-pressed="visible"
+        @click="visible = !visible"
     >
-      <Icon :name="sichtbar ? 'eye-off' : 'eye'" :size="18" />
+      <Icon :name="visible ? 'eye-off' : 'eye'" :size="18" />
     </button>
   </div>
 </template>
 
 <style scoped>
-.feld {
+.field {
   position: relative;
   display: flex;
   margin-bottom: 14px;
@@ -51,7 +51,7 @@ input::-ms-reveal {
   display: none;
 }
 
-.auge {
+.eye {
   position: absolute;
   top: 0;
   right: 0;
@@ -67,7 +67,7 @@ input::-ms-reveal {
   cursor: pointer;
 }
 
-.auge:hover {
+.eye:hover {
   color: #12242e;
 }
 </style>

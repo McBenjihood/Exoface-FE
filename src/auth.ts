@@ -26,10 +26,10 @@ export function getToken(): string | null {
 }
 
 export function getUser(): User | null {
-    const roh = localStorage.getItem(USER_KEY);
-    if (!roh) return null;
+    const raw = localStorage.getItem(USER_KEY);
+    if (!raw) return null;
     if (!getToken()) return null;
-    return JSON.parse(roh) as User;
+    return JSON.parse(raw) as User;
 }
 
 export function authHeader(): Record<string, string> {

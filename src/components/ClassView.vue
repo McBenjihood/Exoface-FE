@@ -3,225 +3,240 @@ import { ref, computed, watch, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import {
   getInstanceTypes, getTemplates, createVm, getStudents, getVmList,
-  bytesZuGb, typLabel,
+  startVm, stopVm, resetVm,
+  bytesToGb, typeLabel,
   type ApiInstanceType, type ApiTemplate, type ApiVm,
 } from "../api";
 
 const props = defineProps<{
-  modulName: string;
-  klassenTitle: string;
+  moduleName: string;
+  className: string;
 }>();
 
 const router = useRouter();
 
-const dbData = ref({
-  modules: [
-    {
-      moduleID: 1,
-      abbreviation: "M111",
-      description: "Netzwerke und Serverinfrastruktur",
-    },
-    {
-      moduleID: 2,
-      abbreviation: "M183",
-      description: "Applikationssicherheit implementieren",
-    },
-    { moduleID: 3, abbreviation: "M306", description: "IT-Projekte abwickeln" },
-  ],
-  class: [
-    { classID: 1, name: "D24a" },
-    { classID: 2, name: "D24b" },
-  ],
-  Students: [
-    { studentID: 1, userId: 1, name: "Jan Huppertz", classID: 1 },
-    { studentID: 2, userId: 3, name: "Benjoman Blümchen", classID: 1 },
-    { studentID: 3, userId: 2, name: "Murat Hamahmi", classID: 1 },
-  ],
-});
+const MAX_PER_STUDENT = 5;
+const DISK_MAX = 500;
 
-const currentModul = computed(() =>
-    dbData.value.modules.find((m) => m.abbreviation === props.modulName),
+const modules = [
+  { moduleId: 1, abbreviation: "M111", description: "Netzwerke und Serverinfrastruktur" },
+  { moduleId: 2, abbreviation: "M183", description: "Applikationssicherheit implementieren" },
+  { moduleId: 3, abbreviation: "M306", description: "IT-Projekte abwickeln" },
+];
+
+const currentModule = computed(() =>
+    modules.find((m) => m.abbreviation === props.moduleName),
 );
 
-const classStudents = ref<{
-  studentID: number;
+const students = ref<{
+  studentId: number;
   userId: number | null;
   name: string;
-  registriert: boolean;
+  registered: boolean;
 }[]>([]);
 
-function getVms(studentID: number) {
-  const student = classStudents.value.find((s) => s.studentID === studentID);
+const serverVms = ref<ApiVm[]>([]);
+const instanceTypes = ref<ApiInstanceType[]>([]);
+const templates = ref<ApiTemplate[]>([]);
+
+const selectedTypeId = ref("");
+const selectedTemplateId = ref("");
+const diskSize = ref(20);
+
+const countPerStudent = ref<Record<number, number>>({});
+const onlyForStudentId = ref<number | null>(null);
+
+const createDialog = ref<HTMLDialogElement | null>(null);
+const loading = ref(false);
+const loadError = ref("");
+const creating = ref(false);
+const createError = ref("");
+
+const busyVm = ref("");
+const failedVm = ref("");
+const vmMessage = ref<Record<string, string>>({});
+
+function vmsOf(studentId: number) {
+  const student = students.value.find((s) => s.studentId === studentId);
   if (!student || student.userId === null) return [];
   return serverVms.value.filter((v) => v.userId === student.userId);
 }
 
-const klassenVms = computed(() =>
-    classStudents.value.flatMap((s) => getVms(s.studentID)),
-);
-
-const erstellenDialog = ref<HTMLDialogElement | null>(null);
-const diskGroesse = ref(20);
-const anzahl = ref<Record<number, number>>({});
-
-const apiTypes = ref<ApiInstanceType[]>([]);
-const apiTemplates = ref<ApiTemplate[]>([]);
-const ladefehler = ref("");
-const laedt = ref(false);
-
-const gewaehlterTypId = ref("");
-const gewaehltesTemplateId = ref("");
-
-const nurFuer = ref<number | null>(null);
-const erstellt = ref(false);
-const fehler = ref("");
-
-const serverVms = ref<ApiVm[]>([]);
+function vmCountText(studentId: number) {
+  const count = vmsOf(studentId).length;
+  if (count === 0) return "keine VM";
+  if (count === 1) return "1 VM";
+  return `${count} VMs`;
+}
 
 onMounted(async () => {
-  laedt.value = true;
+  loading.value = true;
 
   try {
-    const lernende = await getStudents(props.klassenTitle);
-    classStudents.value = lernende.map((s, i) => ({
-      studentID: i + 1,
+    const list = await getStudents(props.className);
+    students.value = list.map((s, i) => ({
+      studentId: i + 1,
       userId: s.userId,
       name: `${s.name} ${s.surname}`.trim(),
-      registriert: s.registriert,
+      registered: s.registriert,
     }));
-    serverVms.value = await getVmList();
-  } catch (e) {
-    ladefehler.value = (e as Error).message;
-  }
 
-  try {
-    const [typen, vorlagen] = await Promise.all([getInstanceTypes(), getTemplates()]);
-    apiTypes.value = typen;
-    apiTemplates.value = vorlagen;
-    gewaehlterTypId.value = typen[0]?.id ?? "";
-    gewaehltesTemplateId.value = vorlagen[0]?.id ?? "";
-  } catch (e) {
-    ladefehler.value = (e as Error).message;
+    serverVms.value = await getVmList();
+
+    const [types, vmTemplates] = await Promise.all([getInstanceTypes(), getTemplates()]);
+    instanceTypes.value = types;
+    templates.value = vmTemplates;
+    selectedTypeId.value = types[0]?.id ?? "";
+    selectedTemplateId.value = vmTemplates[0]?.id ?? "";
+  } catch (error) {
+    loadError.value = (error as Error).message;
   } finally {
-    laedt.value = false;
+    loading.value = false;
   }
 });
-const zielSchueler = computed(() =>
-    nurFuer.value === null
-        ? classStudents.value
-        : classStudents.value.filter((s) => s.studentID === nurFuer.value),
+
+const targetStudents = computed(() =>
+    onlyForStudentId.value === null
+        ? students.value
+        : students.value.filter((s) => s.studentId === onlyForStudentId.value),
 );
 
-const MAX_PRO_PERSON = 5;
-
-function anzahlVon(studentID: number) {
-  return Number(anzahl.value[studentID]) || 0;
-}
-
-function begrenze(wert: unknown) {
-  const zahl = Math.floor(Number(wert));
-  return Number.isFinite(zahl) ? Math.min(MAX_PRO_PERSON, Math.max(0, zahl)) : 0;
-}
-
-function aendereAnzahl(studentID: number, schritt: number) {
-  anzahl.value[studentID] = begrenze(anzahlVon(studentID) + schritt);
-}
-
-function eingabeAnzahl(studentID: number, e: Event) {
-  const feld = e.target as HTMLInputElement;
-  const neu = begrenze(feld.value);
-  anzahl.value[studentID] = neu;
-  feld.value = String(neu);
-}
-
-const totalNeu = computed(() =>
-    zielSchueler.value.reduce((summe, s) => summe + anzahlVon(s.studentID), 0),
+const totalNew = computed(() =>
+    targetStudents.value.reduce(
+        (sum, s) => sum + (countPerStudent.value[s.studentId] ?? 0),
+        0,
+    ),
 );
 
-const gewaehltesTemplate = computed(() =>
-    apiTemplates.value.find((t) => t.id === gewaehltesTemplateId.value),
+function changeCount(studentId: number, step: number) {
+  const next = (countPerStudent.value[studentId] ?? 0) + step;
+  if (next >= 0 && next <= MAX_PER_STUDENT) {
+    countPerStudent.value[studentId] = next;
+  }
+}
+
+const selectedTemplate = computed(() =>
+    templates.value.find((t) => t.id === selectedTemplateId.value),
 );
 
 const diskMin = computed(() =>
-    Math.max(10, gewaehltesTemplate.value?.size ? bytesZuGb(gewaehltesTemplate.value.size) : 10),
+    selectedTemplate.value?.size ? Math.max(10, bytesToGb(selectedTemplate.value.size)) : 10,
 );
 
-const diskMax = 500;
-
 const diskOk = computed(
-    () => diskGroesse.value >= diskMin.value && diskGroesse.value <= diskMax,
+    () => diskSize.value >= diskMin.value && diskSize.value <= DISK_MAX,
 );
 
 watch(diskMin, () => {
-  if (diskGroesse.value < diskMin.value) diskGroesse.value = diskMin.value;
+  if (diskSize.value < diskMin.value) diskSize.value = diskMin.value;
 });
 
-function openErstellen() {
-  nurFuer.value = null;
-  fehler.value = "";
-  classStudents.value.forEach((s) => {
-    anzahl.value[s.studentID] = 1;
+const canCreate = computed(
+    () =>
+        !loading.value &&
+        !loadError.value &&
+        !creating.value &&
+        !!selectedTypeId.value &&
+        diskOk.value &&
+        totalNew.value > 0,
+);
+
+function openCreateDialog() {
+  onlyForStudentId.value = null;
+  createError.value = "";
+  students.value.forEach((s) => {
+    countPerStudent.value[s.studentId] = 1;
   });
-  erstellenDialog.value?.showModal();
-}
-function openFuerSchueler(studentID: number) {
-  nurFuer.value = studentID;
-  fehler.value = "";
-  anzahl.value = { [studentID]: 1 };
-  erstellenDialog.value?.showModal();
+  createDialog.value?.showModal();
 }
 
-function closeErstellen() {
-  erstellenDialog.value?.close();
+function openCreateForStudent(studentId: number) {
+  onlyForStudentId.value = studentId;
+  createError.value = "";
+  countPerStudent.value = { [studentId]: 1 };
+  createDialog.value?.showModal();
 }
 
+function closeCreateDialog() {
+  createDialog.value?.close();
+}
 
-async function vmsErstellen() {
-  if (!gewaehlterTypId.value || !gewaehltesTemplateId.value || !diskOk.value) return;
+function freeName(base: string, taken: Set<string>) {
+  let name = base;
+  let number = 2;
+  while (taken.has(name)) {
+    name = `${base}-${number}`;
+    number++;
+  }
+  taken.add(name);
+  return name;
+}
 
-  fehler.value = "";
-  erstellt.value = true;
+async function createVms() {
+  if (!canCreate.value) return;
+
+  createError.value = "";
+  creating.value = true;
+
+  const taken = new Set(serverVms.value.map((v) => v.name));
 
   try {
-    for (const student of zielSchueler.value) {
+    for (const student of targetStudents.value) {
       if (student.userId === null) continue;
-      const wieviele = anzahl.value[student.studentID] ?? 0;
-      const nachname = (student.name.split(" ").pop() ?? "").toLowerCase();
-      const basis = `${props.modulName}-${props.klassenTitle}-${nachname}`.toLowerCase();
 
-      let nummer = 1;
+      const lastName = (student.name.split(" ").pop() ?? "").toLowerCase();
+      const base = `${props.moduleName}-${props.className}-${lastName}`.toLowerCase();
+      const count = countPerStudent.value[student.studentId] ?? 0;
 
-      for (let i = 0; i < wieviele; i++) {
-        let angelegt = false;
-
-        while (!angelegt) {
-          const name = nummer === 1 ? basis : `${basis}-${nummer}`;
-          try {
-            await createVm({
-              targetUserId: student.userId,
-              name,
-              templateId: gewaehltesTemplateId.value,
-              instanceTypeId: gewaehlterTypId.value,
-              diskSize: diskGroesse.value,
-            });
-            angelegt = true;
-          } catch (e) {
-            if (!(e as Error).message.includes("bereits eine VM")) throw e;
-            if (nummer > 20) throw e;
-          }
-          nummer++;
-        }
+      for (let i = 0; i < count; i++) {
+        await createVm({
+          targetUserId: student.userId,
+          name: freeName(base, taken),
+          templateId: selectedTemplateId.value,
+          instanceTypeId: selectedTypeId.value,
+          diskSize: diskSize.value,
+        });
       }
     }
-    closeErstellen();
-  } catch (e) {
-    fehler.value = (e as Error).message;
+
+    serverVms.value = await getVmList();
+    closeCreateDialog();
+  } catch (error) {
+    createError.value = (error as Error).message;
   } finally {
-    erstellt.value = false;
+    creating.value = false;
   }
 }
 
-function backtolast() {
+async function vmAction(vm: ApiVm, action: "start" | "stop" | "reset") {
+  if (action === "reset" && !confirm(`${vm.name} wirklich zurücksetzen? Alle Daten auf der VM gehen verloren.`)) {
+    return;
+  }
+
+  busyVm.value = vm.uuid;
+  failedVm.value = "";
+  vmMessage.value[vm.uuid] = "";
+
+  try {
+    if (action === "start") {
+      await startVm(vm.uuid);
+      vmMessage.value[vm.uuid] = "Wird gestartet …";
+    } else if (action === "stop") {
+      await stopVm(vm.uuid);
+      vmMessage.value[vm.uuid] = "Wird gestoppt …";
+    } else {
+      await resetVm(vm.uuid);
+      vmMessage.value[vm.uuid] = "Wird zurückgesetzt …";
+    }
+  } catch (error) {
+    vmMessage.value[vm.uuid] = (error as Error).message;
+    failedVm.value = vm.uuid;
+  } finally {
+    busyVm.value = "";
+  }
+}
+
+function goBack() {
   router.push("/overview");
 }
 </script>
@@ -229,7 +244,7 @@ function backtolast() {
 <template>
   <main class="page">
     <div class="top">
-      <button class="back" @click="backtolast" title="Zurück">
+      <button class="back" @click="goBack" title="Zurück">
         <svg
             width="22"
             height="22"
@@ -241,45 +256,40 @@ function backtolast() {
           <path d="M15 18l-6-6 6-6" />
         </svg>
       </button>
-      <span class="klasse-code">{{ modulName }} / {{ klassenTitle }}</span>
-      <span class="modul-text" v-if="currentModul">
-        {{ currentModul.description }}
+      <span class="class-code">{{ moduleName }} / {{ className }}</span>
+      <span class="module-text" v-if="currentModule">
+        {{ currentModule.description }}
       </span>
     </div>
 
-    <p class="untertitel">
-      {{ classStudents.length }} Lernende
+    <p class="subtitle">
+      {{ students.length }} Lernende
     </p>
 
-    <div class="aktionen">
-      <button class="btn btn-blau" @click="openErstellen">VMs erstellen</button>
+    <div class="actions">
+      <button class="btn btn-primary" @click="openCreateDialog">VMs erstellen</button>
     </div>
 
+    <p v-if="loadError" class="error">{{ loadError }}</p>
+
     <details
-        v-for="student in classStudents"
-        :key="student.studentID"
-        class="schueler"
+        v-for="student in students"
+        :key="student.studentId"
+        class="student"
     >
-      <summary class="schueler-head">
-        <span class="schueler-name">{{ student.name }}</span>
-        <span class="zaehler">
-          <template v-if="getVms(student.studentID).length === 0">
-            keine VM
-          </template>
-          <template v-else>
-            {{ getVms(student.studentID).length }} VMs
-          </template>
-        </span>
+      <summary class="student-head">
+        <span class="student-name">{{ student.name }}</span>
+        <span class="counter">{{ vmCountText(student.studentId) }}</span>
         <button
-            class="btn btn-blau btn-klein"
-            :disabled="!student.registriert"
-            :title="student.registriert ? '' : 'Hat sich noch nicht registriert'"
-            @click.prevent="openFuerSchueler(student.studentID)"
+            class="btn btn-primary btn-small"
+            :disabled="!student.registered"
+            :title="student.registered ? '' : 'Hat sich noch nicht registriert'"
+            @click.prevent="openCreateForStudent(student.studentId)"
         >
           VM erstellen
         </button>
         <svg
-            class="pfeil"
+            class="arrow"
             width="18"
             height="18"
             viewBox="0 0 24 24"
@@ -291,137 +301,158 @@ function backtolast() {
         </svg>
       </summary>
 
-      <div class="schueler-body">
+      <div class="student-body">
         <div
-            v-for="vm in getVms(student.studentID)"
+            v-for="vm in vmsOf(student.studentId)"
             :key="vm.uuid"
-            class="vm-zeile"
+            class="vm-row"
         >
-          <span class="vm-zeile-name">{{ vm.name }}</span>
-          <span class="vm-zeile-uuid">{{ vm.uuid }}</span>
+          <div class="vm-info">
+            <span class="vm-name">{{ vm.name }}</span>
+            <span class="vm-uuid">{{ vm.uuid }}</span>
+            <span
+                v-if="vmMessage[vm.uuid]"
+                class="vm-message"
+                :class="{ error: failedVm === vm.uuid }"
+            >
+              {{ vmMessage[vm.uuid] }}
+            </span>
+          </div>
+
+          <div class="vm-buttons">
+            <button
+                class="btn btn-small"
+                :disabled="busyVm === vm.uuid"
+                @click="vmAction(vm, 'start')"
+            >
+              Starten
+            </button>
+            <button
+                class="btn btn-small"
+                :disabled="busyVm === vm.uuid"
+                @click="vmAction(vm, 'stop')"
+            >
+              Stoppen
+            </button>
+            <button
+                class="btn btn-small"
+                :disabled="busyVm === vm.uuid"
+                @click="vmAction(vm, 'reset')"
+            >
+              Zurücksetzen
+            </button>
+          </div>
         </div>
 
-        <p v-if="getVms(student.studentID).length === 0" class="leer">
+        <p v-if="vmsOf(student.studentId).length === 0" class="empty">
           Dieser Schüler hat in diesem Modul noch keine VM.
         </p>
       </div>
     </details>
 
-    <p v-if="classStudents.length === 0" class="leer">
+    <p v-if="!loadError && students.length === 0" class="empty">
       In dieser Klasse sind noch keine Schüler.
     </p>
 
-    <dialog ref="erstellenDialog" class="dialog">
-      <h3 v-if="nurFuer === null">VMs erstellen</h3>
-      <h3 v-else>VM erstellen für {{ zielSchueler[0]?.name }}</h3>
+    <dialog ref="createDialog" class="dialog">
+      <h3 v-if="onlyForStudentId === null">VMs erstellen</h3>
+      <h3 v-else>VM erstellen für {{ targetStudents[0]?.name }}</h3>
 
-      <p v-if="ladefehler" class="fehler">{{ ladefehler }}</p>
-      <p v-else-if="laedt" class="dialog-text">Lade Grössen und Templates …</p>
-      <p v-else-if="apiTypes.length === 0" class="fehler">
+      <p v-if="loadError" class="error">{{ loadError }}</p>
+      <p v-else-if="loading" class="dialog-text">Lade Grössen und Templates …</p>
+      <p v-else-if="instanceTypes.length === 0" class="error">
         Der Cloud-Provider liefert gerade keine Grössen zurück.
       </p>
 
       <template v-else>
-        <div class="felder">
-          <label class="feld feld-breit">
+        <div class="fields">
+          <label class="field field-wide">
             Grösse
-            <select v-model="gewaehlterTypId">
-              <option v-for="t in apiTypes" :key="t.id" :value="t.id">
-                {{ typLabel(t) }}
+            <select v-model="selectedTypeId">
+              <option v-for="t in instanceTypes" :key="t.id" :value="t.id">
+                {{ typeLabel(t) }}
               </option>
             </select>
           </label>
-          <label class="feld">
+          <label class="field">
             Template
-            <select v-model="gewaehltesTemplateId">
-              <option v-for="t in apiTemplates" :key="t.id" :value="t.id">
+            <select v-model="selectedTemplateId">
+              <option v-for="t in templates" :key="t.id" :value="t.id">
                 {{ t.name }}
               </option>
             </select>
           </label>
-          <label class="feld">
+          <label class="field">
             Disk in GB
             <input
-                v-model.number="diskGroesse"
+                v-model.number="diskSize"
                 type="number"
                 :min="diskMin"
-                :max="diskMax"
+                :max="DISK_MAX"
             />
           </label>
         </div>
-        <p v-if="!diskOk" class="fehler">
-          Die Disk muss zwischen {{ diskMin }} und {{ diskMax }} GB sein.
+        <p v-if="!diskOk" class="error">
+          Die Disk muss zwischen {{ diskMin }} und {{ DISK_MAX }} GB sein.
         </p>
 
-        <template v-if="nurFuer === null">
-          <hr class="trenner" />
+        <template v-if="onlyForStudentId === null">
+          <hr class="divider" />
 
-          <div class="lernende">
+          <div class="student-counts">
             <div
-                v-for="student in classStudents"
-                :key="student.studentID"
-                class="lernende-zeile"
+                v-for="student in students"
+                :key="student.studentId"
+                class="count-row"
             >
-              <span class="lernende-name">{{ student.name }}</span>
+              <span class="count-name">{{ student.name }}</span>
 
-              <span class="anzahl-feld">
+              <span class="count-field">
                 <button
-                    class="schritt"
+                    class="step"
                     type="button"
-                    :disabled="anzahlVon(student.studentID) === 0"
-                    @click="aendereAnzahl(student.studentID, -1)"
+                    :disabled="(countPerStudent[student.studentId] ?? 0) === 0"
+                    @click="changeCount(student.studentId, -1)"
                 >
                   −
                 </button>
-                <input
-                    type="number"
-                    min="0"
-                    :max="MAX_PRO_PERSON"
-                    :value="anzahlVon(student.studentID)"
-                    @input="eingabeAnzahl(student.studentID, $event)"
-                />
+                <span class="count-value">{{ countPerStudent[student.studentId] ?? 0 }}</span>
                 <button
-                    class="schritt"
+                    class="step"
                     type="button"
-                    :disabled="anzahlVon(student.studentID) >= MAX_PRO_PERSON"
-                    @click="aendereAnzahl(student.studentID, 1)"
+                    :disabled="(countPerStudent[student.studentId] ?? 0) >= MAX_PER_STUDENT"
+                    @click="changeCount(student.studentId, 1)"
                 >
                   +
                 </button>
               </span>
             </div>
 
-            <div class="lernende-total">
+            <div class="count-total">
               <span>Total</span>
-              <span class="total-zahl">{{ totalNeu }}</span>
+              <span class="total-value">{{ totalNew }}</span>
             </div>
           </div>
         </template>
 
         <template v-else>
-          <div class="einzel">
+          <div class="count-single">
             <span>Anzahl VMs</span>
-            <span class="anzahl-feld">
+            <span class="count-field">
               <button
-                  class="schritt"
+                  class="step"
                   type="button"
-                  :disabled="anzahlVon(nurFuer) === 0"
-                  @click="aendereAnzahl(nurFuer, -1)"
+                  :disabled="(countPerStudent[onlyForStudentId] ?? 0) === 0"
+                  @click="changeCount(onlyForStudentId, -1)"
               >
                 −
               </button>
-              <input
-                  type="number"
-                  min="0"
-                  :max="MAX_PRO_PERSON"
-                  :value="anzahlVon(nurFuer)"
-                  @input="eingabeAnzahl(nurFuer, $event)"
-              />
+              <span class="count-value">{{ countPerStudent[onlyForStudentId] ?? 0 }}</span>
               <button
-                  class="schritt"
+                  class="step"
                   type="button"
-                  :disabled="anzahlVon(nurFuer) >= MAX_PRO_PERSON"
-                  @click="aendereAnzahl(nurFuer, 1)"
+                  :disabled="(countPerStudent[onlyForStudentId] ?? 0) >= MAX_PER_STUDENT"
+                  @click="changeCount(onlyForStudentId, 1)"
               >
                 +
               </button>
@@ -429,19 +460,15 @@ function backtolast() {
           </div>
         </template>
 
-        <p v-if="fehler" class="fehler">{{ fehler }}</p>
+        <p v-if="createError" class="error">{{ createError }}</p>
       </template>
 
-      <div class="dialog-fuss">
-        <button class="btn" :disabled="erstellt" @click="closeErstellen">
+      <div class="dialog-footer">
+        <button class="btn" :disabled="creating" @click="closeCreateDialog">
           Abbrechen
         </button>
-        <button
-            class="btn btn-blau"
-            :disabled="totalNeu === 0 || !diskOk || erstellt || laedt || !!ladefehler || !gewaehlterTypId"
-            @click="vmsErstellen"
-        >
-          {{ erstellt ? "Wird erstellt …" : "Erstellen" }}
+        <button class="btn btn-primary" :disabled="!canCreate" @click="createVms">
+          {{ creating ? "Wird erstellt …" : "Erstellen" }}
         </button>
       </div>
     </dialog>
@@ -474,22 +501,20 @@ function backtolast() {
   color: var(--primary);
 }
 
-.klasse-code {
-  padding: 3px 10px;
+.class-code {
   font-weight: 600;
-
 }
 
-.modul-text {
+.module-text {
   color: var(--text-muted);
 }
 
-.untertitel {
+.subtitle {
   margin: 12px 0 16px;
   color: var(--text-muted);
 }
 
-.aktionen {
+.actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -508,28 +533,40 @@ function backtolast() {
   cursor: pointer;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   background-color: var(--surface-2);
 }
 
-.btn-blau {
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.btn-primary {
   color: var(--on-primary);
   background-color: var(--primary);
   border-color: var(--primary);
 }
 
-.btn-blau:hover {
+.btn-primary:hover:not(:disabled) {
   background-color: var(--primary-hover);
 }
 
-.schueler {
+.btn-small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.student {
   margin-bottom: 12px;
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
+  interpolate-size: allow-keywords;
 }
 
-.schueler-head {
+.student-head {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -539,29 +576,29 @@ function backtolast() {
   list-style: none;
 }
 
-.schueler-head::-webkit-details-marker {
+.student-head::-webkit-details-marker {
   display: none;
 }
 
-.schueler-name {
+.student-name {
   font-weight: 600;
 }
 
-.zaehler {
+.counter {
   margin-left: auto;
   font-size: 13px;
   color: var(--text-muted);
 }
 
-.pfeil {
+.arrow {
   color: var(--text-muted);
 }
 
-.schueler[open] .pfeil {
+.student[open] .arrow {
   transform: rotate(180deg);
 }
 
-.schueler-body {
+.student-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -569,20 +606,71 @@ function backtolast() {
   border-top: 1px solid var(--border);
 }
 
-.leer {
+.student::details-content {
+  block-size: 0;
+  overflow: hidden;
+  transition:
+      block-size 0.3s ease,
+      content-visibility 0.3s allow-discrete;
+}
+
+.student[open]::details-content {
+  block-size: auto;
+}
+
+.vm-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.vm-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vm-name {
+  font-family: Consolas, "Courier New", monospace;
+  font-weight: 600;
+}
+
+.vm-uuid {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.vm-message {
+  font-size: 12px;
+  color: var(--success);
+}
+
+.vm-message.error {
+  color: var(--danger);
+}
+
+.vm-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.empty {
   margin: 0;
   color: var(--text-muted);
 }
 
-.btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.btn-klein {
-  height: 28px;
-  padding: 0 10px;
+.error {
+  margin: 0 0 8px;
   font-size: 13px;
+  color: var(--danger);
 }
 
 .dialog {
@@ -613,42 +701,19 @@ function backtolast() {
   color: var(--text-muted);
 }
 
-.felder {
+.fields {
   display: grid;
   grid-template-columns: 1fr 110px;
   gap: 12px;
 }
 
-.feld-breit {
+.field-wide {
   grid-column: 1 / -1;
 }
 
-.trenner {
-  margin: 20px 0 0;
-  border: 0;
-  border-top: 1px solid var(--border);
-}
-
-.lernende-total {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding-top: 10px;
-  margin-top: 4px;
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.total-zahl {
-  width: 84px;
-  text-align: center;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.feld select,
-.feld input {
+.field select,
+.field input {
+  width: 100%;
   height: 32px;
   padding: 0 8px;
   font-family: inherit;
@@ -659,16 +724,17 @@ function backtolast() {
   border-radius: 6px;
 }
 
-.feld select,
-.feld input {
-  width: 100%;
+.divider {
+  margin: 20px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 
-.lernende {
+.student-counts {
   margin-top: 14px;
 }
 
-.lernende-zeile {
+.count-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -677,45 +743,39 @@ function backtolast() {
   font-size: 14px;
 }
 
-.lernende-zeile + .lernende-zeile {
+.count-row + .count-row {
   border-top: 1px solid var(--border);
 }
 
-.lernende-name {
+.count-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.anzahl-feld {
+.count-single {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
+}
+
+.count-field {
   display: flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
 }
 
-.anzahl-feld input {
+.count-value {
   width: 32px;
-  height: 24px;
-  padding: 0;
-  font-family: inherit;
-  font-size: 14px;
   text-align: center;
-  color: var(--text);
-  background: none;
-  border: 0;
-  appearance: textfield;
-  -moz-appearance: textfield;
 }
 
-.anzahl-feld input::-webkit-outer-spin-button,
-.anzahl-feld input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.schritt {
+.step {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -732,32 +792,35 @@ function backtolast() {
   cursor: pointer;
 }
 
-.schritt:hover:not(:disabled) {
+.step:hover:not(:disabled) {
   color: var(--text);
   background-color: var(--surface-2);
 }
 
-.schritt:disabled {
+.step:disabled {
   opacity: 0.3;
   cursor: not-allowed;
 }
 
-.einzel {
+.count-total {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
-  margin-top: 16px;
-  font-size: 14px;
-}
-
-.fehler {
-  margin: 0 0 8px;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
   font-size: 13px;
-  color: var(--danger);
+  color: var(--text-muted);
 }
 
-.dialog-fuss {
+.total-value {
+  width: 84px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dialog-footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -769,44 +832,16 @@ function backtolast() {
   .top {
     flex-wrap: wrap;
   }
-}
 
-.schueler {
-  interpolate-size: allow-keywords;
-}
-
-.schueler::details-content {
-  block-size: 0;
-  overflow: hidden;
-  transition:
-      block-size 0.3s ease,
-      content-visibility 0.3s allow-discrete;
-}
-
-.schueler[open]::details-content {
-  block-size: auto;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .schueler::details-content {
-    transition: none;
+  .vm-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 
-.vm-zeile {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  font-size: 14px;
-  background-color: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-
-.vm-zeile-uuid {
-  font-size: 12px;
-  color: var(--text-muted);
+@media (prefers-reduced-motion: reduce) {
+  .student::details-content {
+    transition: none;
+  }
 }
 </style>

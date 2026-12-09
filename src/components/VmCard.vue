@@ -1,24 +1,24 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { vms, type Vm } from "../mockData";
-import { vmWerte } from "../vmValues";
+import { vmValues } from "../vmValues";
 
 const props = defineProps<{
   vm: Vm;
-  loeschbar?: boolean;
+  deletable?: boolean;
 }>();
 
-const werte = computed(() => vmWerte(props.vm));
+const values = computed(() => vmValues(props.vm));
 
-function startStopVM() {
+function startStopVm() {
   props.vm.status = props.vm.status === "active" ? "inactive" : "active";
 }
 
-function resetVM() {
+function resetVm() {
   console.log("Reset:", props.vm.name);
 }
 
-function deleteVM() {
+function deleteVm() {
   const index = vms.findIndex((v) => v.vmID === props.vm.vmID);
   if (index !== -1) {
     vms.splice(index, 1);
@@ -29,7 +29,7 @@ function deleteVM() {
 <template>
   <div class="vm">
     <router-link :to="'/vm/' + vm.vmID" class="vm-link">
-      <div class="vm-kopf">
+      <div class="vm-head">
         <span class="vm-name">{{ vm.name }}</span>
         <span class="status" :class="vm.status">
           {{ vm.status === "active" ? "läuft" : "gestoppt" }}
@@ -37,20 +37,20 @@ function deleteVM() {
       </div>
       <div class="vm-ip">{{ vm.ip }}</div>
 
-      <div class="werte">
-        <div v-for="wert in werte" :key="wert.name" class="wert">
-          <span class="wert-name">{{ wert.name }}</span>
-          <span>{{ wert.text }}</span>
+      <div class="values">
+        <div v-for="value in values" :key="value.name" class="value">
+          <span class="value-label">{{ value.name }}</span>
+          <span>{{ value.text }}</span>
         </div>
       </div>
     </router-link>
 
     <div class="vm-buttons">
-      <button @click="startStopVM">
+      <button @click="startStopVm">
         {{ vm.status === "active" ? "Stoppen" : "Starten" }}
       </button>
-      <button @click="resetVM">Zurücksetzen</button>
-      <button v-if="loeschbar" class="loeschen" @click="deleteVM">Löschen</button>
+      <button @click="resetVm">Zurücksetzen</button>
+      <button v-if="deletable" class="delete" @click="deleteVm">Löschen</button>
     </div>
   </div>
 </template>
@@ -66,6 +66,7 @@ function deleteVM() {
 
 .vm:hover {
   border-color: var(--primary);
+  background-color: var(--primary-soft);
 }
 
 .vm-link {
@@ -74,7 +75,7 @@ function deleteVM() {
   text-decoration: none;
 }
 
-.vm-kopf {
+.vm-head {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -94,7 +95,7 @@ function deleteVM() {
 }
 
 .status.inactive {
-  color: var(--danger);
+  color: var(--text-muted);
 }
 
 .vm-ip {
@@ -102,20 +103,15 @@ function deleteVM() {
   font-size: 14px;
   color: var(--text-muted);
 }
-.wert {
+
+.value {
   display: flex;
   gap: 6px;
   font-size: 13px;
 }
 
-.wert-name {
+.value-label {
   color: var(--text-muted);
-}
-
-
-.balken span {
-  display: block;
-  height: 100%;
 }
 
 .vm-buttons {
@@ -141,24 +137,14 @@ function deleteVM() {
   background-color: var(--surface-2);
 }
 
-.vm-buttons .loeschen:hover {
+.vm-buttons .delete:hover {
   color: var(--danger);
   border-color: var(--danger);
-}
-
-.vm:hover {
-  border-color: var(--primary);
-  background-color: var(--primary-soft);
 }
 
 @media (max-width: 600px) {
   .vm {
     flex-direction: column;
-  }
-
-  .werte {
-    grid-template-columns: 1fr;
-    gap: 10px;
   }
 
   .vm-buttons {

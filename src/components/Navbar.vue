@@ -10,18 +10,18 @@ const open = ref(false);
 const user = getUser();
 const dropdown = ref<HTMLElement | null>(null);
 
-const rolle = computed(() =>
+const roleLabel = computed(() =>
     user?.role === "teacher" ? "Lehrperson" : "Lernende Person",
 );
 
-function schliessen(e: MouseEvent) {
+function closeOnOutsideClick(e: MouseEvent) {
   if (dropdown.value && !dropdown.value.contains(e.target as Node)) {
     open.value = false;
   }
 }
 
-onMounted(() => document.addEventListener("click", schliessen));
-onUnmounted(() => document.removeEventListener("click", schliessen));
+onMounted(() => document.addEventListener("click", closeOnOutsideClick));
+onUnmounted(() => document.removeEventListener("click", closeOnOutsideClick));
 
 function handleLogout() {
   logout();
@@ -53,7 +53,7 @@ function handleLogout() {
       <div v-if="open" class="menu">
         <div class="email">
           <div class="name">{{ user?.email }}</div>
-          <div>{{ rolle }}</div>
+          <div>{{ roleLabel }}</div>
         </div>
 
         <a href="/login" @click.prevent="handleLogout" class="logout">Abmelden</a>

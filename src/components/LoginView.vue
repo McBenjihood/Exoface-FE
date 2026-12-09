@@ -7,13 +7,13 @@ import PasswordInput from "./PasswordInput.vue";
 
 const router = useRouter();
 const email = ref("");
-const passwort = ref("");
+const password = ref("");
 const error = ref("");
 
 async function handleLogin() {
   error.value = "";
   try {
-    const { user, token } = await login(email.value, passwort.value);
+    const { user, token } = await login(email.value, password.value);
     saveSession(user, token);
     router.push("/overview");
   } catch (e) {
@@ -31,8 +31,8 @@ async function handleLogin() {
       <label for="email">E-Mail</label>
       <input id="email" v-model="email" type="email" />
 
-      <label for="passwort">Passwort</label>
-      <PasswordInput id="passwort" v-model="passwort" autocomplete="current-password" />
+      <label for="password">Passwort</label>
+      <PasswordInput id="password" v-model="password" autocomplete="current-password" />
 
       <a class="link" href="/resetpassword">
         Erste Anmeldung oder Passwort vergessen?

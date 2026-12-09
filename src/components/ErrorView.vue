@@ -5,7 +5,7 @@ import { getUser } from "../auth";
 const router = useRouter();
 const user = getUser();
 
-function zurueck() {
+function goBack() {
   router.push(user ? "/overview" : "/login");
 }
 </script>
@@ -19,7 +19,7 @@ function zurueck() {
         Diese Adresse gibt es nicht. Vielleicht hast du dich vertippt
         oder der Link ist veraltet.
       </p>
-      <button class="btn" @click="zurueck">
+      <button class="btn" @click="goBack">
         {{ user ? "Zur Übersicht" : "Zur Anmeldung" }}
       </button>
     </div>

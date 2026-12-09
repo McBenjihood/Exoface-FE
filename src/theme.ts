@@ -2,16 +2,16 @@ import { ref, watch } from "vue";
 
 type Theme = "light" | "dark";
 
-const gespeichert = localStorage.getItem("theme") as Theme | null;
-const systemDunkel = window.matchMedia("(prefers-color-scheme: dark)").matches;
+const stored = localStorage.getItem("theme") as Theme | null;
+const systemPrefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
 
-export const theme = ref<Theme>(gespeichert ?? (systemDunkel ? "dark" : "light"));
+export const theme = ref<Theme>(stored ?? (systemPrefersDark ? "dark" : "light"));
 
 watch(
     theme,
-    (neu) => {
-        document.documentElement.dataset.theme = neu;
-        localStorage.setItem("theme", neu);
+    (next) => {
+        document.documentElement.dataset.theme = next;
+        localStorage.setItem("theme", next);
     },
     { immediate: true },
 );
