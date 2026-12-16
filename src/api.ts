@@ -87,15 +87,25 @@ export async function sendResetCode(email: string) {
     });
 }
 
-export async function setNewPassword(email: string, otp: string, password: string) {
-    await request("/auth/verify-register", {
+export async function setNewPassword(
+    email: string,
+    otp: string,
+    password: string,
+): Promise<string> {
+    const data = await request("/auth/verify-register", {
         method: "POST",
         body: JSON.stringify({
             email: email.trim().toLowerCase(),
             otp,
-            password: password,
+            password,
         }),
     });
+
+    if (!data?.token || typeof data.token !== "string") {
+        throw new Error("Kein gültiger Token");
+    }
+
+    return data.token;
 }
 
 //vms
