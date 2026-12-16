@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { ref, computed, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { getUser } from "../auth";
-import { vms } from "../mockData";
-import { vmValues } from "../vmValues";
+import {
+  getVmList, startVm, stopVm, resetVm, deleteVm,
+  bytesToGb, type ApiVm,
+} from "../api";
 
 const props = defineProps<{
   vmID: string;
@@ -12,33 +14,50 @@ const props = defineProps<{
 const router = useRouter();
 const user = getUser();
 
-const modules = [
-  { moduleID: 1, abbreviation: "M111", description: "Netzwerke und Serverinfrastruktur" },
-  { moduleID: 2, abbreviation: "M183", description: "Applikationssicherheit implementieren" },
-  { moduleID: 3, abbreviation: "M306", description: "IT-Projekte abwickeln" },
-];
+const vm = ref<ApiVm | null>(null);
+const loading = ref(false);
+const loadError = ref("");
+const busy = ref(false);
+const actionError = ref("");
 
-const vm = computed(() => vms.find((v) => v.vmID === Number(props.vmID)));
+const STATE_TEXT: Record<string, string> = {
+  running: "läuft",
+  stopped: "gestoppt",
+  starting: "startet …",
+  stopping: "stoppt …",
+  unknown: "unbekannt",
+};
 
-const values = computed(() => (vm.value ? vmValues(vm.value) : []));
+function stateText(state: string) {
+  return STATE_TEXT[state] ?? state;
+}
 
-const currentModule = computed(() =>
-    modules.find((m) => m.moduleID === vm.value?.moduleID),
-);
+const specs = computed(() => {
+  if (!vm.value) return [];
+
+  const cpus = vm.value.instanceType.cpus;
+  const memory = vm.value.instanceType.memory;
+
+  return [
+    { name: "CPU", text: cpus ? `${cpus} ${cpus === 1 ? "Core" : "Cores"}` : "–" },
+    { name: "RAM", text: memory ? `${bytesToGb(memory)} GB` : "–" },
+    { name: "Disk", text: `${vm.value.diskSize} GB` },
+  ];
+});
 
 const consoleLines = computed(() => {
   if (!vm.value) return [];
 
-  if (vm.value.status === "active") {
+  if (vm.value.state === "running") {
     return [
       "[  OK  ] Started Journal Service.",
       "[  OK  ] Reached target Network.",
       "[  OK  ] Started OpenSSH server daemon.",
       "[  OK  ] Reached target Multi-User System.",
       "",
-      (vm.value.template ?? "Ubuntu 24.04 LTS") + " " + vm.value.name + " tty1",
+      `${vm.value.template.name ?? "Linux"}   ${vm.value.name} tty1`,
       "",
-      vm.value.name + " login: ",
+      `${vm.value.name} login: `,
     ];
   }
 
@@ -50,21 +69,68 @@ const consoleLines = computed(() => {
   ];
 });
 
-function startStopVm() {
-  if (!vm.value) return;
-  vm.value.status = vm.value.status === "active" ? "inactive" : "active";
-}
+let pollTimer: ReturnType<typeof setInterval> | undefined;
 
-function resetVm() {
-  console.log("Reset:", vm.value?.name);
-}
-
-function deleteVm() {
-  const index = vms.findIndex((v) => v.vmID === Number(props.vmID));
-  if (index !== -1) {
-    vms.splice(index, 1);
+async function load() {
+  try {
+    const list = await getVmList();
+    vm.value = list.find((v) => v.uuid === props.vmID) ?? null;
+  } catch (error) {
+    loadError.value = (error as Error).message;
+    return;
   }
-  router.back();
+
+  const pending = vm.value?.state === "starting" || vm.value?.state === "stopping";
+
+  if (pending && !pollTimer) {
+    pollTimer = setInterval(load, 5000);
+  } else if (!pending && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+  }
+}
+
+onMounted(async () => {
+  loading.value = true;
+  await load();
+  loading.value = false;
+});
+
+onUnmounted(() => clearInterval(pollTimer));
+
+async function vmAction(action: "start" | "stop" | "reset" | "delete") {
+  if (!vm.value) return;
+
+  if (action === "reset" && !confirm(`${vm.value.name} wirklich zurücksetzen? Alle Daten auf der VM gehen verloren.`)) {
+    return;
+  }
+
+  if (action === "delete" && !confirm(`${vm.value.name} wirklich löschen? Das lässt sich nicht rückgängig machen.`)) {
+    return;
+  }
+
+  busy.value = true;
+  actionError.value = "";
+
+  try {
+    if (action === "start") {
+      await startVm(vm.value.uuid);
+    } else if (action === "stop") {
+      await stopVm(vm.value.uuid);
+    } else if (action === "reset") {
+      await resetVm(vm.value.uuid);
+    } else {
+      await deleteVm(vm.value.uuid);
+      router.back();
+      return;
+    }
+
+    await load();
+  } catch (error) {
+    actionError.value = (error as Error).message;
+  } finally {
+    busy.value = false;
+  }
 }
 </script>
 
@@ -86,32 +152,44 @@ function deleteVm() {
 
       <template v-if="vm">
         <span class="name">{{ vm.name }}</span>
-        <span class="status" :class="vm.status">
-          {{ vm.status === "active" ? "läuft" : "gestoppt" }}
-        </span>
+        <span class="state" :class="vm.state">{{ stateText(vm.state) }}</span>
 
         <div class="buttons">
           <button>SSH Manager</button>
-          <button @click="resetVm">Zurücksetzen</button>
+          <button
+              :disabled="busy || vm.state === 'running' || vm.state === 'starting'"
+              @click="vmAction('start')"
+          >
+            Starten
+          </button>
+          <button
+              :disabled="busy || vm.state === 'stopped' || vm.state === 'stopping'"
+              @click="vmAction('stop')"
+          >
+            Stoppen
+          </button>
+          <button :disabled="busy" @click="vmAction('reset')">Zurücksetzen</button>
           <button
               v-if="user?.role === 'teacher'"
               class="delete"
-              @click="deleteVm"
+              :disabled="busy"
+              @click="vmAction('delete')"
           >
             Löschen
-          </button>
-          <button class="primary" @click="startStopVm">
-            {{ vm.status === "active" ? "Stoppen" : "Starten" }}
           </button>
         </div>
       </template>
     </div>
 
-    <p v-if="!vm" class="empty">VM nicht gefunden.</p>
+    <p v-if="loadError" class="error">{{ loadError }}</p>
+    <p v-else-if="loading" class="empty">Lade VM …</p>
+    <p v-else-if="!vm" class="empty">VM nicht gefunden.</p>
 
     <template v-else>
+      <p v-if="actionError" class="error">{{ actionError }}</p>
+
       <div class="values">
-        <div v-for="value in values" :key="value.name" class="value">
+        <div v-for="value in specs" :key="value.name" class="value">
           <div class="value-label">{{ value.name }}</div>
           <div class="value-number">{{ value.text }}</div>
         </div>
@@ -120,37 +198,37 @@ function deleteVm() {
       <div class="console">
         <div class="console-bar">
           <span>Konsole</span>
-          <span>{{ vm.ip }}</span>
+          <span>{{ vm.publicIp ?? "noch keine IP" }}</span>
         </div>
         <pre class="console-text">{{ consoleLines.join("\n") }}<span class="cursor">_</span></pre>
       </div>
 
       <table class="details">
         <tbody>
-        <tr>
-          <th>Modul</th>
-          <td>
-            <template v-if="currentModule">
-              {{ currentModule.abbreviation }} · {{ currentModule.description }}
-            </template>
-          </td>
-        </tr>
-        <tr>
-          <th>Betriebssystem</th>
-          <td>{{ vm.template ?? "Ubuntu 24.04 LTS" }}</td>
-        </tr>
-        <tr>
-          <th>Adresse</th>
-          <td>{{ vm.ip }}</td>
-        </tr>
-        <tr>
-          <th>Uptime</th>
-          <td>{{ vm.status === "active" ? vm.uptime : "–" }}</td>
-        </tr>
-        <tr>
-          <th>Gehört zu</th>
-          <td>{{ vm.studentName }}</td>
-        </tr>
+          <tr>
+            <th>Modul</th>
+            <td>
+              <template v-if="vm.module">
+                {{ vm.module.shortcut }} · {{ vm.module.description }}
+              </template>
+            </td>
+          </tr>
+          <tr>
+            <th>Betriebssystem</th>
+            <td>{{ vm.template.name ?? "unbekannt" }}</td>
+          </tr>
+          <tr>
+            <th>Adresse</th>
+            <td>{{ vm.publicIp ?? "noch keine IP" }}</td>
+          </tr>
+          <tr>
+            <th>Grösse</th>
+            <td>{{ vm.instanceType.family }} {{ vm.instanceType.size }}</td>
+          </tr>
+          <tr>
+            <th>Gehört zu</th>
+            <td>{{ vm.student.name }} {{ vm.student.surname }}</td>
+          </tr>
         </tbody>
       </table>
     </template>
@@ -194,15 +272,15 @@ function deleteVm() {
   border-radius: 6px;
 }
 
-.status {
+.state {
   font-size: 13px;
 }
 
-.status.active {
+.state.running {
   color: var(--success);
 }
 
-.status.inactive {
+.state.stopped {
   color: var(--text-muted);
 }
 
@@ -225,21 +303,16 @@ function deleteVm() {
   cursor: pointer;
 }
 
-.buttons button:hover {
+.buttons button:hover:not(:disabled) {
   background-color: var(--surface-2);
 }
 
-.buttons .primary {
-  color: var(--on-primary);
-  background-color: var(--primary);
-  border-color: var(--primary);
+.buttons button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
-.buttons .primary:hover {
-  background-color: var(--primary-hover);
-}
-
-.buttons .delete:hover {
+.buttons .delete:hover:not(:disabled) {
   color: var(--danger);
   border-color: var(--danger);
 }
@@ -340,6 +413,12 @@ function deleteVm() {
 
 .empty {
   color: var(--text-muted);
+}
+
+.error {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--danger);
 }
 
 @media (max-width: 600px) {

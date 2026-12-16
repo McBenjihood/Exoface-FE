@@ -58,7 +58,7 @@ function vmCountText(count: number, running: number) {
   <main class="page">
     <h1>Meine Module</h1>
     <p class="subtitle">
-      {{ laufendeVms(myVms) }} von {{ myVms.length }} VMs laufen gerade.
+      {{ countRunningVms(myVms) }} von {{ myVms.length }} VMs laufen gerade.
     </p>
 
     <details
@@ -71,7 +71,7 @@ function vmCountText(count: number, running: number) {
         <span class="module-code">{{ modul.abbreviation }}</span>
         <span class="module-text">{{ modul.description }}</span>
         <span class="counter">
-          {{ vmCountText(modul.vms.length, laufendeVms(modul.vms)) }}
+          {{ vmCountText(modul.vms.length, countRunningVms(modul.vms)) }}
         </span>
         <svg
             class="arrow"

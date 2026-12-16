@@ -28,7 +28,7 @@ function deleteVm() {
 
 <template>
   <div class="vm">
-    <router-link :to="'/vm/' + vm.vmID" class="vm-link">
+    <div class="vm-info">
       <div class="vm-head">
         <span class="vm-name">{{ vm.name }}</span>
         <span class="status" :class="vm.status">
@@ -43,7 +43,7 @@ function deleteVm() {
           <span>{{ value.text }}</span>
         </div>
       </div>
-    </router-link>
+    </div>
 
     <div class="vm-buttons">
       <button @click="startStopVm">
@@ -64,15 +64,9 @@ function deleteVm() {
   border-radius: 6px;
 }
 
-.vm:hover {
-  border-color: var(--primary);
-  background-color: var(--primary-soft);
-}
-
-.vm-link {
+.vm-info {
   flex: 1;
-  color: inherit;
-  text-decoration: none;
+  min-width: 0;
 }
 
 .vm-head {

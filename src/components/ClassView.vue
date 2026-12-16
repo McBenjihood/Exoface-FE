@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import {
   getInstanceTypes, getTemplates, createVm, getStudents, getVmList,
   startVm, stopVm, resetVm,
+  deleteClass, getModules, deleteVm,
   bytesToGb, typeLabel,
-  type ApiInstanceType, type ApiTemplate, type ApiVm,
+  type ApiInstanceType, type ApiTemplate, type ApiVm, type ApiModule,
 } from "../api";
 
 const props = defineProps<{
   moduleName: string;
   className: string;
+
 }>();
 
 const router = useRouter();
@@ -20,14 +22,10 @@ const confirmDialog = ref<HTMLDialogElement | null>(null);
 const MAX_PER_STUDENT = 5;
 const DISK_MAX = 500;
 
-const modules = [
-  { moduleId: 1, abbreviation: "M111", description: "Netzwerke und Serverinfrastruktur" },
-  { moduleId: 2, abbreviation: "M183", description: "Applikationssicherheit implementieren" },
-  { moduleId: 3, abbreviation: "M306", description: "IT-Projekte abwickeln" },
-];
+const modules = ref<ApiModule[]>([]);
 
 const currentModule = computed(() =>
-    modules.find((m) => m.abbreviation === props.moduleName),
+    modules.value.find((m) => m.shortcut === props.moduleName),
 );
 
 const students = ref<{
@@ -58,10 +56,37 @@ const busyVm = ref("");
 const failedVm = ref("");
 const vmMessage = ref<Record<string, string>>({});
 
+const deleteError = ref("");
+const deleting = ref(false);
+
+
+const STATE_TEXT: Record<string, string> = {
+  running: "läuft",
+  stopped: "gestoppt",
+  starting: "startet …",
+  stopping: "stoppt …",
+  unknown: "unbekannt",
+};
+
+function stateText(state: string) {
+  return STATE_TEXT[state] ?? state;
+}
+
+function vmSpecs(vm: ApiVm) {
+  const cpus = vm.instanceType.cpus;
+  const memory = vm.instanceType.memory;
+
+  return [
+    { name: "CPU", text: cpus ? `${cpus} ${cpus === 1 ? "Core" : "Cores"}` : "–" },
+    { name: "RAM", text: memory ? `${bytesToGb(memory)} GB` : "–" },
+    { name: "Disk", text: `${vm.diskSize} GB` },
+  ];
+}
+
 function vmsOf(studentId: number) {
   const student = students.value.find((s) => s.studentId === studentId);
   if (!student || student.userId === null) return [];
-  return serverVms.value.filter((v) => v.userId === student.userId);
+  return serverVms.value.filter((v) => v.student.userId === student.userId);
 }
 
 function vmCountText(studentId: number) {
@@ -84,6 +109,7 @@ onMounted(async () => {
     }));
 
     serverVms.value = await getVmList();
+    modules.value = await getModules();
 
     const [types, vmTemplates] = await Promise.all([getInstanceTypes(), getTemplates()]);
     instanceTypes.value = types;
@@ -175,7 +201,7 @@ function freeName(base: string, taken: Set<string>) {
 }
 
 async function createVms() {
-  if (!canCreate.value) return;
+  if (!canCreate.value || !currentModule.value) return;
 
   createError.value = "";
   creating.value = true;
@@ -193,6 +219,7 @@ async function createVms() {
       for (let i = 0; i < count; i++) {
         await createVm({
           targetUserId: student.userId,
+          targetModuleId: currentModule.value.moduleId,
           name: freeName(base, taken),
           templateId: selectedTemplateId.value,
           instanceTypeId: selectedTypeId.value,
@@ -201,7 +228,7 @@ async function createVms() {
       }
     }
 
-    serverVms.value = await getVmList();
+    await refreshVms();
     closeCreateDialog();
   } catch (error) {
     createError.value = (error as Error).message;
@@ -210,8 +237,12 @@ async function createVms() {
   }
 }
 
-async function vmAction(vm: ApiVm, action: "start" | "stop" | "reset") {
+async function vmAction(vm: ApiVm, action: "start" | "stop" | "reset" | "delete") {
   if (action === "reset" && !confirm(`${vm.name} wirklich zurücksetzen? Alle Daten auf der VM gehen verloren.`)) {
+    return;
+  }
+
+  if (action === "delete" && !confirm(`${vm.name} wirklich löschen? Das lässt sich nicht rückgängig machen.`)) {
     return;
   }
 
@@ -222,14 +253,15 @@ async function vmAction(vm: ApiVm, action: "start" | "stop" | "reset") {
   try {
     if (action === "start") {
       await startVm(vm.uuid);
-      vmMessage.value[vm.uuid] = "Wird gestartet …";
     } else if (action === "stop") {
       await stopVm(vm.uuid);
-      vmMessage.value[vm.uuid] = "Wird gestoppt …";
-    } else {
+    } else if (action === "reset") {
       await resetVm(vm.uuid);
-      vmMessage.value[vm.uuid] = "Wird zurückgesetzt …";
+    } else {
+      await deleteVm(vm.uuid);
     }
+
+    await refreshVms();
   } catch (error) {
     vmMessage.value[vm.uuid] = (error as Error).message;
     failedVm.value = vm.uuid;
@@ -238,39 +270,57 @@ async function vmAction(vm: ApiVm, action: "start" | "stop" | "reset") {
   }
 }
 
+let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+async function refreshVms() {
+  try {
+    serverVms.value = await getVmList();
+  } catch (error) {
+    loadError.value = (error as Error).message;
+    return;
+  }
+
+  const pending = serverVms.value.some(
+      (v) => v.state === "starting" || v.state === "stopping",
+  );
+
+  if (pending && !pollTimer) {
+    pollTimer = setInterval(refreshVms, 5000);
+  } else if (!pending && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+  }
+}
+
+onUnmounted(() => clearInterval(pollTimer));
+
 function goBack() {
   router.push("/overview");
 }
-function openModal() {
+function openDeleteDialog() {
+  deleteError.value = "";
   confirmDialog.value?.showModal();
 }
 
-function closeModal() {
+function closeDeleteDialog() {
   confirmDialog.value?.close();
 }
 
-async function deleteClass()
-{
-openModal()
-  try{
-  const token = localStorage.getItem("token");
+async function deleteCurrentClass() {
+  deleteError.value = "";
+  deleting.value = true;
 
-  const response = await fetch("http://localhost:3000/api/class/deleteclasses", {
-    method: "DELETE",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${token}`
-    },
-    body: JSON.stringify({ classname: props.klassenTitle }),
-  });
-  router.push('/overview');
-
-} catch (e)
-{
-  console.error(e);
+  try {
+    await deleteClass(props.className);
+    closeDeleteDialog();
+    router.push("/overview");
+  } catch (error) {
+    deleteError.value = (error as Error).message;
+  } finally {
+    deleting.value = false;
+  }
 }
 
-}
 </script>
 
 <template>
@@ -288,26 +338,13 @@ openModal()
           <path d="M15 18l-6-6 6-6" />
         </svg>
       </button>
-      <span class="klasse-code">{{ modulName }} / {{ klassenTitle }}</span>
-      <button class="delete-btn" @click="openModal()">
+      <span class="class-code">{{ moduleName }} / {{ className }}</span>
+      <span class="module-text" v-if="currentModule">
+        {{ currentModule.description }}
+      </span>
+      <button class="btn btn-delete" @click="openDeleteDialog">
         Klasse löschen
       </button>
-      <dialog ref="confirmDialog" class="confirm-dialog">
-        <p>Klasse „{{ props.klassenTitle }}“ wirklich löschen?</p>
-        <div class="actions">
-          <button type="button" @click="deleteClass()">
-            Löschen
-          </button>
-          <button type="button" @click="closeModal">
-            Abbrechen
-          </button>
-        </div>
-      </dialog>
-      <div>
-      </div>
-      <span class="modul-text" v-if="currentModul">
-        {{ currentModul.description }}
-      </span>
     </div>
 
     <p class="subtitle">
@@ -355,9 +392,21 @@ openModal()
             :key="vm.uuid"
             class="vm-row"
         >
-          <div class="vm-info">
-            <span class="vm-name">{{ vm.name }}</span>
-            <span class="vm-uuid">{{ vm.uuid }}</span>
+          <router-link :to="'/vm/' + vm.uuid" class="vm-info">
+            <div class="vm-head">
+              <span class="vm-name">{{ vm.name }}</span>
+              <span class="state" :class="vm.state">{{ stateText(vm.state) }}</span>
+            </div>
+
+            <div class="vm-ip">{{ vm.publicIp ?? "noch keine IP" }}</div>
+
+            <div class="values">
+              <div v-for="value in vmSpecs(vm)" :key="value.name" class="value">
+                <span class="value-label">{{ value.name }}</span>
+                <span>{{ value.text }}</span>
+              </div>
+            </div>
+
             <span
                 v-if="vmMessage[vm.uuid]"
                 class="vm-message"
@@ -365,19 +414,18 @@ openModal()
             >
               {{ vmMessage[vm.uuid] }}
             </span>
-          </div>
-
+          </router-link>
           <div class="vm-buttons">
             <button
                 class="btn btn-small"
-                :disabled="busyVm === vm.uuid"
+                :disabled="busyVm === vm.uuid || vm.state === 'running' || vm.state === 'starting'"
                 @click="vmAction(vm, 'start')"
             >
               Starten
             </button>
             <button
                 class="btn btn-small"
-                :disabled="busyVm === vm.uuid"
+                :disabled="busyVm === vm.uuid || vm.state === 'stopped' || vm.state === 'stopping'"
                 @click="vmAction(vm, 'stop')"
             >
               Stoppen
@@ -388,6 +436,13 @@ openModal()
                 @click="vmAction(vm, 'reset')"
             >
               Zurücksetzen
+            </button>
+            <button
+                class="btn btn-small btn-delete-vm"
+                :disabled="busyVm === vm.uuid"
+                @click="vmAction(vm, 'delete')"
+            >
+              Löschen
             </button>
           </div>
         </div>
@@ -517,6 +572,24 @@ openModal()
         </button>
         <button class="btn btn-primary" :disabled="!canCreate" @click="createVms">
           {{ creating ? "Wird erstellt …" : "Erstellen" }}
+        </button>
+      </div>
+    </dialog>
+    <dialog ref="confirmDialog" class="dialog">
+      <h3>Klasse löschen</h3>
+      <p class="dialog-text">
+        Soll die Klasse „{{ className }}“ wirklich gelöscht werden?
+        Das lässt sich nicht rückgängig machen.
+      </p>
+
+      <p v-if="deleteError" class="error">{{ deleteError }}</p>
+
+      <div class="dialog-footer">
+        <button class="btn" :disabled="deleting" @click="closeDeleteDialog">
+          Abbrechen
+        </button>
+        <button class="btn btn-danger" :disabled="deleting" @click="deleteCurrentClass">
+          {{ deleting ? "Wird gelöscht …" : "Löschen" }}
         </button>
       </div>
     </dialog>
@@ -665,11 +738,10 @@ openModal()
 .student[open]::details-content {
   block-size: auto;
 }
-
 .vm-row {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 10px 12px;
   font-size: 14px;
@@ -681,8 +753,20 @@ openModal()
 .vm-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+}
+
+.vm-row:hover {
+  border-color: var(--primary);
+}
+
+.vm-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .vm-name {
@@ -690,12 +774,41 @@ openModal()
   font-weight: 600;
 }
 
-.vm-uuid {
-  font-size: 12px;
+.state {
+  font-size: 13px;
+}
+
+.state.running {
+  color: var(--success);
+}
+
+.state.stopped {
+  color: var(--text-muted);
+}
+
+.vm-ip {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.values {
+  margin-top: 6px;
+}
+
+.value {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.value-label {
+  width: 32px;
   color: var(--text-muted);
 }
 
 .vm-message {
+  margin-top: 6px;
   font-size: 12px;
   color: var(--success);
 }
@@ -706,8 +819,19 @@ openModal()
 
 .vm-buttons {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vm-buttons .btn {
+  min-width: 120px;
+}
+
+.btn-delete-vm:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+  background-color: var(--surface);
 }
 
 .empty {
@@ -891,5 +1015,25 @@ openModal()
   .student::details-content {
     transition: none;
   }
+}
+
+.btn-delete {
+  margin-left: auto;
+}
+
+.btn-delete:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+  background-color: var(--surface);
+}
+
+.btn-danger {
+  color: var(--on-primary);
+  background-color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.85;
 }
 </style>
