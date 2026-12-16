@@ -274,8 +274,8 @@ export async function deleteClass(className: string) {
 }
 
 export async function setModuleClasses(moduleId: number, classes: string[]) {
-    await request(`/module/${moduleId}/classes`, {
+    await request("/class/updateclassmodule", {
         method: "PUT",
-        body: JSON.stringify({ classes }),
+        body: JSON.stringify({ moduleId, classNames: classes }),
     });
 }
