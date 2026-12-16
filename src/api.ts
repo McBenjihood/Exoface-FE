@@ -125,7 +125,33 @@ export interface CreatedVm {
 export interface ApiVm {
     uuid: string;
     name: string;
-    userId: number;
+    state: string;
+    publicIp: string | null;
+    diskSize: number;
+    instanceType: {
+        id?: string;
+        family?: string;
+        size?: string;
+        cpus?: number;
+        memory?: number;
+    };
+    template: {
+        id?: string;
+        name?: string;
+        family?: string;
+        description?: string;
+    };
+    student: {
+        userId: number;
+        name: string;
+        surname: string;
+        email: string;
+    };
+    module?: {
+        moduleId: number;
+        shortcut: string;
+        description: string;
+    } | null;
 }
 
 export interface ApiStudent {
@@ -158,6 +184,7 @@ export async function getStudents(className: string): Promise<ApiStudent[]> {
 
 export async function createVm(params: {
     targetUserId: number;
+    targetModuleId: number;
     name: string;
     templateId: string;
     instanceTypeId: string;
@@ -185,6 +212,10 @@ export async function resetVm(uuid: string) {
     });
 }
 
+export async function deleteVm(uuid: string) {
+    await request(`/exoscale/${uuid}/delete`, { method: "DELETE" });
+}
+
 export function bytesToGb(bytes: number): number {
     return Math.round(bytes / 1024 ** 3);
 }
@@ -201,6 +232,7 @@ export interface ApiModule {
     moduleId: number;
     shortcut: string;
     description: string;
+    classNames?: string[];
 }
 
 export interface ApiClass {
@@ -221,5 +253,19 @@ export async function addModule(shortcut: string, description = "") {
     await request("/module/addmodule", {
         method: "POST",
         body: JSON.stringify({ shortcut, description }),
+    });
+}
+
+export async function deleteClass(className: string) {
+    await request("/class/deleteclasses", {
+        method: "DELETE",
+        body: JSON.stringify({ classname: className }),
+    });
+}
+
+export async function setModuleClasses(moduleId: number, classes: string[]) {
+    await request(`/module/${moduleId}/classes`, {
+        method: "PUT",
+        body: JSON.stringify({ classes }),
     });
 }

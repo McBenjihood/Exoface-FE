@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
-import { getModules, getClasses, addModule, type ApiModule } from "../api";
+import { getModules, getClasses, addModule, setModuleClasses, type ApiModule } from "../api";
 
 const router = useRouter();
 
@@ -29,6 +29,7 @@ const activeModule = ref<ModuleWithClasses | null>(null);
 const newModuleName = ref("");
 const selectedClasses = ref<string[]>([]);
 const saveError = ref("");
+const classSaveError = ref("");
 
 async function load() {
   loading.value = true;
@@ -43,7 +44,7 @@ async function load() {
       moduleId: m.moduleId,
       name: m.shortcut,
       description: m.description,
-      classes: classNames.value.map((name) => ({
+      classes: (m.classNames ?? []).map((name) => ({
         title: name,
         status: "",
         active: false,
@@ -86,16 +87,30 @@ async function saveModule() {
 function openClassDialog(modul: ModuleWithClasses) {
   activeModule.value = modul;
   selectedClasses.value = modul.classes.map((c) => c.title);
+  classSaveError.value = "";
   classDialog.value?.showModal();
 }
+
 
 function closeClassDialog() {
   classDialog.value?.close();
 }
 
-function saveClassAssignment() {
-  closeClassDialog();
+
+async function saveClassAssignment() {
+  if (!activeModule.value) return;
+
+  classSaveError.value = "";
+
+  try {
+    await setModuleClasses(activeModule.value.moduleId, selectedClasses.value);
+    closeClassDialog();
+    await load();
+  } catch (error) {
+    classSaveError.value = (error as Error).message;
+  }
 }
+
 
 function goToCsvImport() {
   router.push("/csv");
@@ -164,7 +179,7 @@ function goToCsvImport() {
         <input type="checkbox" :value="name" v-model="selectedClasses" />
         Klasse {{ name }}
       </label>
-
+      <p v-if="classSaveError" class="error">{{ classSaveError }}</p>
       <div class="dialog-buttons">
         <button class="btn" @click="closeClassDialog">Abbrechen</button>
         <button class="btn btn-primary" @click="saveClassAssignment">Speichern</button>
